@@ -353,6 +353,15 @@ class SecurityAuditCLI:
         if args.analyzer in ("ai", "hybrid") and self.container.is_registered(ICodeAnalyzer, "ai"):
             self.container.resolve(ICodeAnalyzer, "ai").privacy_mode = args.privacy_mode
         cache = None if args.no_cache else self.cache_manager
+        # 缓存和检测共用工作线程，避免默认执行器突破 --workers 限制。
+        pool = (self.container.resolve(ICodeAnalyzer, "local").executor
+                if cache and engine == "multi_language" else None)
+        loop = asyncio.get_running_loop()
+
+        def read_cache(path):
+            key = self._cache_key(path, args.analyzer, severity)
+            return key, cache.get_cached_result(key)
+
         results = [None] * len(files)
         pending = iter(enumerate(files))
         hits = 0
@@ -365,11 +374,8 @@ class SecurityAuditCLI:
                 try:
                     # 只复用本地 Python 结果，避免外部服务或工具版本变化造成误命中。
                     key = None
-                    if cache and args.analyzer in ("local", "multi_language") and path.suffix.lower() in (
-                        ".py", ".pyi", ".pyw"
-                    ):
-                        key = await asyncio.to_thread(self._cache_key, path, args.analyzer, severity)
-                        cached = await asyncio.to_thread(cache.get_cached_result, key)
+                    if pool and path.suffix.lower() in (".py", ".pyi", ".pyw"):
+                        key, cached = await loop.run_in_executor(pool, read_cache, path)
                         if cached and cached.analysis_status == "completed" and cached.file_path == str(path):
                             results[index] = cached
                             hits += 1
@@ -377,7 +383,7 @@ class SecurityAuditCLI:
                     result = await analyzer.analyze_file(path, severity)
                     results[index] = result
                     if key and result.analysis_status == "completed":
-                        await asyncio.to_thread(cache.cache_result, key, result)
+                        await loop.run_in_executor(pool, cache.cache_result, key, result)
                 except Exception as exc:
                     logger.error("文件分析失败 %s: %s", path, exc)
                     results[index] = AnalysisResult(str(path), 0, "error", [], 0, [str(exc)], 0)

@@ -1,6 +1,8 @@
 """Resource constraints, bounded caches and monitoring under sustained use."""
 
 from concurrent.futures import ThreadPoolExecutor
+import asyncio
+import threading
 import hashlib
 import json
 import os
@@ -30,6 +32,37 @@ async def test_one_worker_limits_detector_pool_and_cache_failure_is_nonfatal(tmp
         data = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
         assert data["summary"]["cache_hits"] == 0
         assert data["summary"]["total_vulnerabilities"] == 1
+    finally:
+        await cli.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_cache_reuses_single_detector_thread(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    paths = [tmp_path / f"demo{i}.py" for i in range(20)]
+    for path in paths:
+        path.write_text("value = 1")
+    cli = SecurityAuditCLI()
+    try:
+        assert await cli.initialize(workers=1)
+        pool = cli.container.resolve(ICodeAnalyzer, "local").executor
+        thread = await asyncio.get_running_loop().run_in_executor(pool, threading.get_ident)
+        calls = []
+
+        def track(method):
+            def wrapped(*args):
+                calls.append(threading.get_ident())
+                return method(*args)
+            return wrapped
+
+        for name in ("get_cached_result", "cache_result"):
+            monkeypatch.setattr(cli.cache_manager, name, track(getattr(cli.cache_manager, name)))
+        args = cli._create_argument_parser().parse_args([".", "--workers", "1"])
+        for hits in (0, len(paths)):
+            result = await cli._analyze_files(paths, args, 1)
+            assert result["scan_summary"]["cache_hits"] == hits
+        assert calls == [thread] * (3 * len(paths))
     finally:
         await cli.cleanup()
 

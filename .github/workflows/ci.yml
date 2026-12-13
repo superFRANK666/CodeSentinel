@@ -65,7 +65,12 @@ jobs:
       - name: Build standalone Windows executable
         shell: pwsh
         run: |
-          python -m pip install -r requirements.txt "pyinstaller>=6.10,<7" "pytest>=8,<9" "pytest-cov>=7,<8"
+          # Use the portable wheel so PyInstaller can resolve chardet without mypyc sidecars.
+          python -m pip download --no-deps --platform any --only-binary=:all: "chardet>=5" -d wheels
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $chardet = (Resolve-Path wheels/chardet-*-py3-none-any.whl).Path
+          python -m pip install $chardet tzdata -r requirements.txt "pyinstaller>=6.10,<7" "pytest>=8,<9" "pytest-cov>=7,<8"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m PyInstaller --noconfirm --clean --onefile --name CodeSentinel --collect-data src.infrastructure main.py
 
       - name: Exercise the EXE and CMD wrapper outside the checkout
