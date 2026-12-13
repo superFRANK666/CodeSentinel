@@ -27,17 +27,21 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install "flake8>=7,<8" "mypy>=1,<2" "pytest>=8,<9" "pytest-cov>=6,<8" "pytest-asyncio>=0.21,<1"
+          pip install "flake8>=7,<8" "mypy>=1,<2" "pytest>=8,<9" "pytest-cov>=7,<8" "pytest-asyncio>=0.21,<1"
 
       - name: Lint
         run: |
-          flake8 main.py src tests --select=E9,F63,F7,F82
+          flake8 main.py src tests scripts/check_resource_limits.py --select=E9,F63,F7,F82
 
       - name: Type check
         run: mypy src/core/interfaces.py --follow-imports=skip
 
       - name: Unit and integration tests
-        run: python -m pytest tests --cov=src --cov-report=term-missing
+        run: python -m pytest tests -W error --cov-fail-under=80
+
+      - name: Scan under CPU and memory limits
+        if: matrix.python-version == '3.12'
+        run: python scripts/check_resource_limits.py
 
       - name: Check installed CLI outside the checkout
         run: |
@@ -49,9 +53,26 @@ jobs:
 
   wrapper-smoke:
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Build standalone Windows executable
+        shell: pwsh
+        run: |
+          python -m pip install -r requirements.txt "pyinstaller>=6.10,<7" "pytest>=8,<9" "pytest-cov>=7,<8"
+          python -m PyInstaller --noconfirm --clean --onefile --name CodeSentinel --collect-data src.infrastructure main.py
+
+      - name: Exercise the EXE and CMD wrapper outside the checkout
+        shell: pwsh
+        run: |
+          $env:CODESENTINEL_TEST_EXE = (Resolve-Path .\dist\CodeSentinel.exe).Path
+          python -m pytest --no-cov -W error tests/integration/test_cli.py
 
       - name: Verify wrapper spec version
         shell: pwsh

@@ -5,6 +5,7 @@
 提供简单的认证和授权功能
 """
 
+from copy import deepcopy
 from typing import Any, Dict, Optional
 
 from ..core.interfaces import IAuthenticationManager
@@ -15,29 +16,24 @@ class SimpleAuthManager(IAuthenticationManager):
 
     def __init__(self):
         self._api_keys: Dict[str, Dict[str, Any]] = {}
-        self._authenticated = False
+        self._active_key: Optional[str] = None
 
     async def authenticate(self, api_key: str) -> bool:
-        """验证API密钥"""
-        # 简单的API密钥验证逻辑
-        if api_key and len(api_key) > 10:
-            self._authenticated = True
-            return True
-        return False
+        """Only explicitly registered application keys establish a session."""
+        self._active_key = api_key if api_key and api_key in self._api_keys else None
+        return self.is_authenticated()
 
     def is_authenticated(self) -> bool:
-        """检查是否已经认证"""
-        return self._authenticated
+        return self._active_key is not None
 
     def get_user_info(self) -> Optional[Dict[str, Any]]:
-        """获取用户信息"""
-        if self._authenticated:
-            return {"user_id": "default_user", "permissions": ["read", "analyze"], "rate_limit": 1000}
-        return None
+        if self._active_key is None:
+            return None
+        return deepcopy(self._api_keys[self._active_key])
 
     def check_permission(self, permission: str) -> bool:
         """检查权限"""
-        if not self._authenticated:
+        if not self.is_authenticated():
             return False
 
         user_info = self.get_user_info()
@@ -69,11 +65,13 @@ class SimpleAuthManager(IAuthenticationManager):
 
     def add_api_key(self, api_key: str, user_info: Dict[str, Any]) -> None:
         """添加API密钥（主要用于测试）"""
-        self._api_keys[api_key] = user_info
+        self._api_keys[api_key] = deepcopy(user_info)
 
     def remove_api_key(self, api_key: str) -> bool:
         """移除API密钥"""
         if api_key in self._api_keys:
+            if api_key == self._active_key:
+                self._active_key = None
             del self._api_keys[api_key]
             return True
         return False

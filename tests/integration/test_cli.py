@@ -11,13 +11,18 @@ import pytest
 
 
 MAIN = Path(__file__).resolve().parents[2] / "main.py"
+EXE = os.getenv("CODESENTINEL_TEST_EXE")
 
 
-def cli(root, *args, code=0):
+def cli(root, *args, code=0, endpoint_url=None):
     env = os.environ.copy()
     env.pop("OPENAI_API_KEY", None)
-    proc = subprocess.run([sys.executable, str(MAIN), *args], cwd=root, env=env,
-                          capture_output=True, encoding="utf-8", timeout=20)
+    if endpoint_url:
+        env.update(OPENAI_API_KEY="test-only", OPENAI_API_BASE=endpoint_url,
+                   OPENAI_BASE_URL=endpoint_url, MAX_RETRIES="0", REQUEST_TIMEOUT="5")
+    command = [EXE] if EXE else [sys.executable, str(MAIN)]
+    proc = subprocess.run([*command, *args], cwd=root, env=env,
+                          capture_output=True, encoding="utf-8", timeout=60)
     assert proc.returncode == code, proc.stderr
     return proc.stdout
 
@@ -79,24 +84,30 @@ def test_config_and_no_key(tmp_path):
 def test_powershell_report_bridge(tmp_path):
     import shlex
     import shutil
-    if os.name == "nt" or not shutil.which("pwsh"):
-        pytest.skip("This source adapter uses a POSIX launcher and PowerShell 7")
+    if not shutil.which("pwsh") or (os.name == "nt" and not EXE):
+        pytest.skip("Requires PowerShell 7 and a Windows build or POSIX adapter")
     wrapper = tmp_path / "codesentinel.ps1"
     shutil.copy(MAIN.parent / wrapper.name, wrapper)
     shutil.copy(MAIN.parent / "codesentinel.config.json", tmp_path)
     adapter = tmp_path / "CodeSentinel.exe"
-    adapter.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(MAIN))} "$@"\n')
-    adapter.chmod(0o700)
-    source = tmp_path / "input"
+    if EXE:
+        shutil.copy(EXE, adapter)
+    else:
+        adapter.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(MAIN))} "$@"\n')
+        adapter.chmod(0o700)
+    source = tmp_path / "输入 folder"
     source.mkdir()
     (source / "a.py").write_text("print(1)")
     env = os.environ.copy()
     env.pop("OPENAI_API_KEY", None)
+    launcher = ["pwsh", "-NoProfile", "-File", wrapper]
+    if os.name == "nt":
+        launcher = [shutil.copy(MAIN.parent / "codesentinel.cmd", tmp_path)]
     for fmt in ("json", "html", "markdown"):
         output = tmp_path / f"report.{fmt}"
-        run = subprocess.run(["pwsh", "-NoProfile", "-File", wrapper, "scan", source,
+        run = subprocess.run([*launcher, "scan", source,
                               "-AnalyzerMode", "local-only", "-Format", fmt, "-Output", output],
-                             cwd=tmp_path, capture_output=True, env=env, timeout=30)
+                             cwd=tmp_path, capture_output=True, env=env, timeout=60)
         assert run.returncode == 10, (run.stdout, run.stderr)
         text = output.read_text(encoding="utf-8-sig")
         if fmt == "json":
@@ -106,3 +117,27 @@ def test_powershell_report_bridge(tmp_path):
             assert text.count("<td>") == 4 and "<td>a.py:1</td>" in text
         else:
             assert "| low | a.py:1 |" in text
+
+
+def test_ai_outage_and_recovery_in_cli(tmp_path, endpoint):
+    url, requests, replies = endpoint
+    replies.extend([503, 200])
+    (tmp_path / "demo.py").write_text("value = 1")
+    args = ["demo.py", "--analyzer", "ai", "--format", "json"]
+    failed = json.loads(cli(tmp_path, *args, endpoint_url=url, code=1))
+    assert failed["summary"]["failed_files"] == 1
+    assert failed["results"][0]["analysis_status"] == "error"
+    recovered = json.loads(cli(tmp_path, *args, endpoint_url=url))
+    assert len(requests) == 2 and recovered["summary"]["failed_files"] == 0
+    assert recovered["results"][0]["security_score"] == 98
+
+
+def test_yaml_cli_uses_config_and_rejects_malformed_input(tmp_path):
+    (tmp_path / "demo.py").write_text("print(1)")
+    config = tmp_path / "settings.yaml"
+    config.write_text("analyzer:\n  severity_threshold: high\n  cache_enabled: false\n")
+    args = ["demo.py", "--config", config.name, "--format", "json"]
+    assert json.loads(cli(tmp_path, *args))["summary"]["total_vulnerabilities"] == 0
+    assert not (tmp_path / ".codesentinel").exists()
+    config.write_text("analyzer: [")
+    assert not cli(tmp_path, *args, code=1)

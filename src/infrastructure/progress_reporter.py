@@ -158,7 +158,9 @@ class BaseProgressReporter(IProgressReporter, ABC):
             progress_percent = self.get_progress_percentage()
 
             # 计算增强版ETA
-            if self._eta_samples and progress_percent > 10:  # 至少10%进度才开始计算ETA
+            if self._finished or self.current >= self.total:
+                eta = 0.0
+            elif self._eta_samples and progress_percent > 10:  # 至少10%进度才开始计算ETA
                 avg_eta = sum(self._eta_samples) / len(self._eta_samples)
                 eta = avg_eta
             else:
@@ -177,7 +179,7 @@ class BaseProgressReporter(IProgressReporter, ABC):
                 "eta_seconds": eta,
                 "processing_rate": processing_rate,
                 "description": self.description,
-                "subtasks": self._subtasks.copy(),
+                "subtasks": [task.copy() for task in self._subtasks],
                 "is_finished": self._finished,
                 "last_update_time": self._last_update_time,
             }

@@ -62,7 +62,9 @@ def run_eslint_analysis(file_path: Path) -> List[Vulnerability]:
         if result.returncode:
             raise ExternalAnalyzerError(result.stderr.decode("utf-8", errors="replace")[:1200])
         report = json.loads(result.stdout)
-        if not isinstance(report, list) or not report or "messages" not in report[0]:
+        if not isinstance(report, list) or not report or not all(
+            isinstance(row, dict) and isinstance(row.get("messages"), list) for row in report
+        ):
             raise ExternalAnalyzerError("ESLint 报告不完整")
         return _convert_eslint_results(report, file_path)
     except subprocess.TimeoutExpired as exc:
@@ -84,6 +86,7 @@ def _convert_eslint_results(eslint_results: List[Dict], file_path: Path) -> List
     """
     vulnerabilities = []
 
+    lines = file_path.read_text(encoding="utf-8", errors="replace").splitlines()
     for file_result in eslint_results:
         if not file_result.get("messages"):
             continue
@@ -119,7 +122,7 @@ def _convert_eslint_results(eslint_results: List[Dict], file_path: Path) -> List
                 line=line,
                 description=message_text,
                 remediation=_get_remediation_for_rule(rule_id),
-                code_snippet=_extract_code_snippet(file_path, line),
+                code_snippet=_extract_code_snippet(lines, line),
                 confidence=0.9,  # ESLint置信度较高
                 cwe_id=_get_cwe_for_rule(rule_id),
                 owasp_category=_get_owasp_category_for_rule(rule_id),
@@ -205,38 +208,13 @@ def _get_owasp_category_for_rule(rule_id: str) -> Optional[str]:
     return owasp_map.get(rule_id)
 
 
-def _extract_code_snippet(file_path: Path, line_number: int, context_lines: int = 3) -> str:
-    """
-    从文件中提取代码片段
-
-    Args:
-        file_path: 文件路径
-        line_number: 目标行号
-        context_lines: 上下文行数
-
-    Returns:
-        str: 代码片段
-    """
-    try:
-        if not file_path.exists():
-            return f"文件不存在: {file_path}"
-
-        with open(file_path, "r", encoding="utf-8") as f:
-            lines = f.readlines()
-
-        start_line = max(0, line_number - 1 - context_lines)
-        end_line = min(len(lines), line_number + context_lines)
-
-        snippet_lines = []
-        for i in range(start_line, end_line):
-            line_indicator = ">>> " if i == line_number - 1 else "    "
-            snippet_lines.append(f"{line_indicator}{i + 1:4d}: {lines[i].rstrip()}")
-
-        return "\n".join(snippet_lines)
-
-    except Exception as e:
-        logger.warning(f"提取代码片段失败: {e}")
-        return f"无法提取代码片段: {str(e)}"
+def _extract_code_snippet(lines: List[str], line_number: int, context_lines: int = 3) -> str:
+    start = max(0, line_number - 1 - context_lines)
+    end = min(len(lines), line_number + context_lines)
+    return "\n".join(
+        f"{'>>> ' if i == line_number - 1 else '    '}{i + 1:4d}: {lines[i].rstrip()}"
+        for i in range(start, end)
+    )
 
 
 def _eslint_root() -> Optional[Path]:

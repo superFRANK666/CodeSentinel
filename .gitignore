@@ -41,6 +41,7 @@ __pycache__/
 .tox/
 htmlcov/
 .coverage
+.coverage.*
 coverage.xml
 
 # Python build artifacts

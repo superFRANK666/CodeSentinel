@@ -193,14 +193,17 @@ class RegexPrivacyManager(ICodePrivacyManager):
 
     def add_custom_pattern(self, name: str, pattern: str, replacement: str, privacy_level: str = "basic") -> None:
         """添加自定义敏感信息模式"""
+        if privacy_level not in ("basic", "full"):
+            raise ValueError("自定义模式仅支持 basic 或 full")
         try:
             compiled_pattern = re.compile(pattern, re.IGNORECASE)
             self.sensitive_patterns[name] = compiled_pattern
             self.replacement_map[name] = replacement
 
             # 添加到相应的隐私等级
-            if name not in self.privacy_levels[privacy_level]["patterns"]:
-                self.privacy_levels[privacy_level]["patterns"].append(name)
+            for level in {privacy_level, "full"}:
+                if name not in self.privacy_levels[level]["patterns"]:
+                    self.privacy_levels[level]["patterns"].append(name)
 
         except re.error as e:
             raise ValueError(f"无效的正则表达式模式：{e}")

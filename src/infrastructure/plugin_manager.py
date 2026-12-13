@@ -116,6 +116,12 @@ class BaseReportGeneratorPlugin(BasePlugin, IReportGenerator):
         super().__init__()
         self.plugin_type = "reporter"
 
+    def generate_report(self, results: Dict[str, Any], output_path: Optional[str] = None) -> None:
+        if output_path:
+            self.generate_markdown_report(results, output_path)
+        else:
+            self.generate_console_report(results)
+
     @abstractmethod
     def generate_console_report(self, results: Dict[str, Any]) -> None:
         """生成控制台报告"""
@@ -217,8 +223,7 @@ class DynamicPluginManager(IPluginManager):
         logger.info(f"开始加载插件,目录：{plugin_path}")
 
         # 查找所有Python文件
-        plugin_files = list(plugin_path.glob("*.py"))
-        plugin_files.extend(list(plugin_path.glob("plugin_*.py")))
+        plugin_files = sorted(plugin_path.glob("*.py"))
 
         loaded_count = 0
         for plugin_file in plugin_files:
@@ -252,7 +257,9 @@ class DynamicPluginManager(IPluginManager):
             plugin_classes = []
             for name, obj in inspect.getmembers(module, inspect.isclass):
                 if (
-                    issubclass(obj, BasePlugin)
+                    obj.__module__ == module.__name__
+                    and not inspect.isabstract(obj)
+                    and issubclass(obj, BasePlugin)
                     and obj != BasePlugin
                     and obj != BaseVulnerabilityDetector
                     and obj != BaseReportGeneratorPlugin
@@ -277,15 +284,16 @@ class DynamicPluginManager(IPluginManager):
     def register_plugin(self, plugin: BasePlugin) -> None:
         """注册插件"""
         plugin_name = plugin.metadata.name
-        self.plugins[plugin_name] = plugin
-
-        # 根据插件类型添加到相应的列表
-        if isinstance(plugin, IVulnerabilityDetector):
+        if plugin_name in self.plugins:
+            raise ValueError(f"插件名称重复: {plugin_name}")
+        # The interface Protocols are not runtime-checkable. Use the plugin base classes.
+        if isinstance(plugin, BaseVulnerabilityDetector):
             self.detector_plugins.append(plugin)
-        elif isinstance(plugin, IReportGenerator):
+        elif isinstance(plugin, BaseReportGeneratorPlugin):
             self.reporter_plugins.append(plugin)
-        elif isinstance(plugin, ICodeAnalyzer):
+        elif isinstance(plugin, BaseAnalyzerPlugin):
             self.analyzer_plugins.append(plugin)
+        self.plugins[plugin_name] = plugin
 
         logger.debug(f"插件注册成功: {plugin_name}")
 
@@ -346,6 +354,7 @@ class DynamicPluginManager(IPluginManager):
                     success_count += 1
                     logger.debug(f"插件初始化成功: {plugin_name}")
                 else:
+                    plugin.set_enabled(False)
                     logger.warning(f"插件初始化失败: {plugin_name}")
             except Exception as e:
                 logger.error(f"插件初始化异常 {plugin_name}: {e}")

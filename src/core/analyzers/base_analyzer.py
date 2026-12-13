@@ -37,7 +37,7 @@ class BaseCodeAnalyzer:
         """安全读取文件内容"""
         try:
             # Check file size (prevent overly large files)
-            if file_path.stat().st_size > 10 * 1024 * 1024:  # 10MB限制
+            if file_path.stat().st_size > getattr(self, "max_file_size", 10 * 1024 * 1024):
                 return None
 
             # 尝试不同的编码

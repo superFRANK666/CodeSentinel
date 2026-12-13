@@ -55,7 +55,7 @@ test: ## Run all tests
 	pytest
 
 test-cov: ## Run tests with coverage
-	pytest --cov=src --cov-report=html --cov-report=term-missing
+	python -m pytest --cov-fail-under=80
 
 test-watch: ## Run tests in watch mode
 	pytest-watch

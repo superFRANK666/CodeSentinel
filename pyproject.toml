@@ -42,7 +42,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=7.0.0",
-    "pytest-cov>=4.0.0",
+    "pytest-cov>=7,<8",
     "pytest-asyncio>=0.21.0",
     "black>=23.0.0",
     "flake8>=6.0.0",
@@ -126,7 +126,7 @@ addopts = [
     "--strict-markers",
     "--strict-config",
     "--verbose",
-    "--cov=src",
+    "--cov",
     "--cov-report=term-missing",
     "--cov-report=html",
     "--cov-report=xml",
@@ -139,7 +139,8 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["src"]
+source = ["src", "main"]
+patch = ["subprocess"]
 omit = [
     "*/tests/*",
     "*/test_*",
@@ -148,6 +149,7 @@ omit = [
 ]
 
 [tool.coverage.report]
+precision = 2
 exclude_lines = [
     "pragma: no cover",
     "def __repr__",

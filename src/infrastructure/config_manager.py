@@ -22,6 +22,9 @@ class JsonConfigManager(IConfigManager):
         self.user_config_file = self.config_dir / "config.json"
         self._config_cache: Optional[Dict[str, Any]] = None
 
+    def _read_config(self, stream):
+        return json.load(stream)
+
     async def load_config(self, config_path: Optional[str] = None) -> Dict[str, Any]:
         """加载配置"""
         if config_path:
@@ -31,13 +34,13 @@ class JsonConfigManager(IConfigManager):
 
         if config_file.exists():
             with config_file.open(encoding="utf-8-sig") as stream:
-                file_config = json.load(stream)
+                file_config = self._read_config(stream)
         elif config_path:
             raise FileNotFoundError(config_path)
         else:
             file_config = self._get_default_config()
         if not isinstance(file_config, dict):
-            raise ValueError("配置文件必须是 JSON 对象")
+            raise ValueError("配置文件必须是键值映射")
         self._config_cache = self._merge_configs(file_config, self._load_env_config())
         return self._config_cache
 
@@ -193,7 +196,7 @@ class JsonConfigManager(IConfigManager):
             return False
 
 
-class YamlConfigManager(IConfigManager):
+class YamlConfigManager(JsonConfigManager):
     """YAML配置文件管理器"""
 
     def __init__(self, config_dir: str = "./config"):
@@ -204,67 +207,18 @@ class YamlConfigManager(IConfigManager):
         except ImportError:
             raise ImportError("PyYAML is required for YAML config support. Install with: pip install PyYAML")
 
-        self.config_dir = Path(config_dir)
-        self.config_dir.mkdir(exist_ok=True)
+        super().__init__(config_dir)
         self.default_config_file = self.config_dir / "default.yaml"
         self.user_config_file = self.config_dir / "config.yaml"
-        self._config_cache: Optional[Dict[str, Any]] = None
 
-    async def load_config(self, config_path: Optional[str] = None) -> Dict[str, Any]:
-        """加载配置"""
-        if config_path:
-            config_file = Path(config_path)
-        else:
-            config_file = self.user_config_file if self.user_config_file.exists() else self.default_config_file
-
-        try:
-            if config_file.exists():
-                with open(config_file, "r", encoding="utf-8") as f:
-                    file_config = self.yaml.safe_load(f) or {}
-            else:
-                file_config = self._get_default_config()
-                await self.save_config(file_config, str(self.default_config_file))
-
-            env_config = self._load_env_config()
-            merged_config = self._merge_configs(file_config, env_config)
-
-            self._config_cache = merged_config
-            return merged_config
-
-        except Exception:
-            return self._get_default_config()
+    def _read_config(self, stream):
+        return self.yaml.safe_load(stream)
 
     async def save_config(self, config: Dict[str, Any], config_path: str) -> None:
-        """保存配置"""
         config_file = Path(config_path)
         config_file.parent.mkdir(parents=True, exist_ok=True)
-
-        with open(config_file, "w", encoding="utf-8") as f:
-            self.yaml.dump(config, f, default_flow_style=False, allow_unicode=True)
-
-    def get(self, key: str, default: Any = None) -> Any:
-        """获取配置项"""
-        if self._config_cache is None:
-            return default
-        return JsonConfigManager._get_nested_value(self._config_cache, key, default)
-
-    def set(self, key: str, value: Any) -> None:
-        """设置配置项"""
-        if self._config_cache is None:
-            self._config_cache = self._get_default_config()
-        JsonConfigManager._set_nested_value(self._config_cache, key, value)
-
-    def _get_default_config(self) -> Dict[str, Any]:
-        """获取默认配置"""
-        return JsonConfigManager()._get_default_config()
-
-    def _load_env_config(self) -> Dict[str, Any]:
-        """从环境变量加载配置"""
-        return JsonConfigManager()._load_env_config()
-
-    def _merge_configs(self, base_config: Dict[str, Any], override_config: Dict[str, Any]) -> Dict[str, Any]:
-        """合并配置"""
-        return JsonConfigManager()._merge_configs(base_config, override_config)
+        with config_file.open("w", encoding="utf-8") as stream:
+            self.yaml.safe_dump(config, stream, allow_unicode=True)
 
 
 # 配置管理器工厂

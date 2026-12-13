@@ -21,6 +21,8 @@ class LargeFileAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
         super().__init__()
         self.name = "LargeFileAnalyzer"
         self.version = "2.0.0"
+        if not 0 <= overlap < chunk_size:
+            raise ValueError("分块大小必须为正数，重叠行数需小于分块大小且非负")
         self.chunk_size = chunk_size  # 每块代码行数
         self.overlap = overlap  # 块间重叠行数
         self.max_file_size = 50 * 1024 * 1024  # 50MB最大文件大小
@@ -42,7 +44,7 @@ class LargeFileAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
 
             # 读取文件内容
             content = self._read_file_safely(file_path)
-            if not content:
+            if content is None:
                 return self._create_error_result(file_path, "无法读取文件内容")
 
             # 分块分析
@@ -53,7 +55,7 @@ class LargeFileAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
             chunk_results = await self._analyze_chunks(chunks, file_path, severity_filter)
 
             # Merge results
-            final_result = self._merge_chunk_results(chunk_results, file_path, content, start_time)
+            final_result = self._merge_chunk_results(chunk_results, file_path, file_size, start_time)
 
             logger.info(f"大文件分析完成: {file_path}")
             return final_result
@@ -154,48 +156,27 @@ class LargeFileAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
         """并发分析各个块"""
         import asyncio
 
-        chunk_results = []
+        from ...application.local_analyzer import LocalCodeAnalyzer
 
-        # 使用信号量限制并发数
-        semaphore = asyncio.Semaphore(3)
+        results = [None] * len(chunks)
+        pending = iter(enumerate(chunks))
 
-        async def analyze_single_chunk(chunk: Dict[str, Any]) -> AnalysisResult:
-            chunk_file_path = Path(f"{file_path}.chunk_{chunk['id']}")
-            async with semaphore:
-                try:
-                    # Create temporary analyzer for chunk analysis
-                    from ...application.local_analyzer import LocalCodeAnalyzer
+        async def worker():
+            analyzer = LocalCodeAnalyzer(concurrent_limit=1)
+            try:
+                for index, chunk in pending:
+                    path = Path(f"{file_path}.chunk_{chunk['id']}")
+                    try:
+                        result = await analyzer._analyze_content(chunk["content"], path, severity_filter)
+                        results[index] = self._adjust_vulnerability_lines(result, chunk["start_line"])
+                    except Exception as exc:
+                        logger.error("块 %s 分析失败: %s", index, exc)
+                        results[index] = self._create_error_result(path, f"块 {index} 分析失败")
+            finally:
+                analyzer.cleanup()
 
-                    # 分析块内容
-                    chunk_analyzer = LocalCodeAnalyzer()
-                    result = await chunk_analyzer._analyze_content(
-                        chunk["content"], chunk_file_path, severity_filter
-                    )
-
-                    # Adjust line numbers (relative to original file)
-                    adjusted_result = self._adjust_vulnerability_lines(result, chunk["start_line"])
-
-                    logger.debug(f"块 {chunk['id']} 分析完成: {len(adjusted_result.vulnerabilities)} 个漏洞")
-                    return adjusted_result
-
-                except Exception as e:
-                    logger.error(f"块 {chunk['id']} 分析失败: {e}")
-                    # 返回空结果而不是失败
-                    return AnalysisResult(
-                        file_path=str(chunk_file_path),
-                        file_size=len(chunk["content"]),
-                        analysis_status="completed",
-                        vulnerabilities=[],
-                        security_score=100,
-                        recommendations=[],
-                        analysis_time=0.0,
-                    )
-
-        # 并发分析所有块
-        tasks = [analyze_single_chunk(chunk) for chunk in chunks]
-        chunk_results = await asyncio.gather(*tasks)
-
-        return chunk_results
+        await asyncio.gather(*(worker() for _ in range(min(3, len(chunks)))))
+        return results
 
     def _adjust_vulnerability_lines(self, result: AnalysisResult, line_offset: int) -> AnalysisResult:
         """Adjust vulnerability line numbers (relative to original file)"""
@@ -229,20 +210,19 @@ class LargeFileAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
         )
 
     def _merge_chunk_results(
-        self, chunk_results: List[AnalysisResult], original_file_path: Path, original_content: str, start_time: float
+        self, chunk_results: List[AnalysisResult], original_file_path: Path, file_size: int, start_time: float
     ) -> AnalysisResult:
         """Merge analysis results from each chunk"""
         import asyncio
 
         all_vulnerabilities = []
         all_recommendations = set()
-        total_analysis_time = 0.0
+        failed = sum(result.analysis_status != "completed" for result in chunk_results)
 
         # Merge all vulnerabilities
         for result in chunk_results:
             all_vulnerabilities.extend(result.vulnerabilities)
             all_recommendations.update(result.recommendations)
-            total_analysis_time += result.analysis_time
 
         # Deduplicate (based on type and line number)
         unique_vulnerabilities = self._deduplicate_vulnerabilities(all_vulnerabilities)
@@ -256,15 +236,16 @@ class LargeFileAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
 
         return AnalysisResult(
             file_path=str(original_file_path),
-            file_size=len(original_content),
-            analysis_status="completed",
+            file_size=file_size,
+            analysis_status=("error" if failed == len(chunk_results) else "partial" if failed else "completed"),
             vulnerabilities=unique_vulnerabilities,
-            security_score=security_score,
-            recommendations=list(all_recommendations),
+            security_score=-1 if failed else security_score,
+            recommendations=sorted(all_recommendations),
             analysis_time=total_time,
             pre_analysis_info={
                 "analysis_method": "chunked_analysis",
                 "total_chunks": len(chunk_results),
+                "failed_chunks": failed,
                 "chunks_with_vulnerabilities": sum(1 for r in chunk_results if r.vulnerabilities),
             },
         )

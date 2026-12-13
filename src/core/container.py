@@ -145,6 +145,7 @@ class DependencyContainer:
             plugin_dir = os.getenv("CODESENTINEL_PLUGIN_DIR")
             if plugin_dir:
                 plugin_manager.load_plugins(str(Path(plugin_dir).expanduser().resolve()))
+                plugin_manager.initialize_plugins()
             self.register(IPluginManager, plugin_manager)
 
         # 分析器
@@ -232,6 +233,8 @@ class DependencyContainer:
         """清理资源"""
         unique = {id(component): component for component in self._components.values()}
         for component in unique.values():
+            if hasattr(component, "cleanup_plugins"):
+                component.cleanup_plugins()
             if hasattr(component, "cleanup"):
                 component.cleanup()
         self._components.clear()

@@ -5,6 +5,7 @@
 支持多种AI模型，包括本地模型和云API
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -22,219 +23,32 @@ from ..core.interfaces import AnalysisResult, SeverityLevel, Vulnerability
 logger = logging.getLogger(__name__)
 
 
-class AICodeAnalyzer(BaseCodeAnalyzer):
-    """增强版AI代码分析器"""
+class _ModelAnalyzer(BaseCodeAnalyzer):
+    """Validate provider replies before creating reportable results."""
 
-    def __init__(
-        self, model: str = "gpt-4o-mini", timeout: int = 60, max_retries: int = 3, base_url: Optional[str] = None
-    ):
-        super().__init__()
-        self.privacy_mode = "basic"
-        self.privacy = RegexPrivacyManager()
-        self.model = model
-        self.timeout = timeout
-        self.max_retries = max_retries
-        self.base_url = base_url
-        self.client = None
-        self._initialize_client()
+    def _validate_response(self, parsed_result: Any) -> Dict[str, Any]:
+        # 验证解析结果的基本结构
+        if not isinstance(parsed_result, dict):
+            logger.error(f"AI响应不是有效的JSON对象，类型: {type(parsed_result)}")
+            return self._create_ai_error_result("AI响应格式不正确，期望JSON对象")
 
-    def _initialize_client(self) -> None:
-        """初始化AI客户端"""
-        api_key = os.getenv("OPENAI_API_KEY")
-        if not api_key:
-            logger.warning("OpenAI API密钥未设置, AI分析器将处于不可用状态")
-            return
-
-        try:
-            self.client = AsyncOpenAI(
-                api_key=api_key, base_url=self.base_url, timeout=self.timeout, max_retries=self.max_retries
-            )
-        except Exception as e:
-            logger.error(f"初始化OpenAI客户端失败: {e}.")
-            self.client = None
-
-    async def analyze_file(self, file_path: Path, severity_filter: SeverityLevel = SeverityLevel.LOW) -> AnalysisResult:
-        """分析单个文件"""
-        if not self.client:
-            return self._create_error_result(file_path, "AI分析器未初始化，请检查API密钥配置")
-
-        try:
-            # 预分析
-            content = self._read_file_safely(file_path)
-            if not content:
-                return self._create_error_result(file_path, "无法读取文件内容")
-
-            content = self.privacy.sanitize_code(content, self.privacy_mode)
-            pre_analysis = pre_analysis_info_to_dict(self._pre_analyze_content(content))
-
-            # AI深度分析
-            ai_analysis = await self._ai_security_analysis(content, pre_analysis)
-
-            # 转换结果格式
-            result = self._convert_ai_result(file_path, content, ai_analysis, severity_filter)
-
-            return result
-
-        except Exception as e:
-            logger.error(f"AI分析文件失败 {file_path}: {e}.")
-            return self._create_error_result(file_path, f"AI分析失败: {str(e)}.")
-
-    async def _ai_security_analysis(self, content: str, pre_analysis: Dict[str, Any]) -> Dict[str, Any]:
-        """使用AI进行深度安全分析"""
-        if not self.client:
-            return self._create_ai_error_result("AI客户端未初始化")
-
-        # 构建增强的分析提示词
-        prompt = self._build_enhanced_analysis_prompt(content, pre_analysis)
-
-        try:
-            response = await self.client.chat.completions.create(
-                model=self.model,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": """你是一位顶级的代码安全审计专家，专门负责Python代码安全分析。
-你的任务是深度分析代码中的安全漏洞，并按照严格的JSON格式返回结果。
-
-分析要求：
-1. 识别所有类型的安全漏洞（Web安全、加密问题、逆向工程风险）
-2. 为每个漏洞提供准确的严重度评级（critical/high/medium/low）
-3. 提供具体的修复建议和最佳实践
-4. 给出整体安全评分（0-100分）
-5. 标注相关的CWE编号和OWASP分类（如果适用）
-6. 提供检测置信度（0.0-1.0）
-
-返回格式必须严格遵循JSON结构：
-{
-    "vulnerabilities": [
-        {
-            "type": "漏洞类型",
-            "severity": "critical|high|medium|low",
-            "line": 行号,
-            "description": "详细描述",
-            "remediation": "修复建议",
-            "code_snippet": "相关代码片段",
-            "confidence": 0.95,
-            "cwe_id": "CWE-79",
-            "owasp_category": "A03:2021 – Injection"
-        }
-    ],
-    "security_score": 75,
-    "recommendations": ["建议1", "建议2"],
-    "summary": "整体安全评估摘要"
-}""",
-                    },
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=0.1,
-                max_tokens=4000,
-                response_format={"type": "json_object"},  # 强制JSON格式输出
-            )
-
-            # 解析AI响应 - 增强错误处理
-            ai_response = response.choices[0].message.content
-
-            # 先验证响应内容不为空
-            if not ai_response or not ai_response.strip():
-                logger.error("AI响应内容为空")
-                return self._create_ai_error_result("AI响应内容为空")
-
-            # 尝试清理响应内容，移除可能的非JSON字符
-            cleaned_response = ai_response.strip()
-
-            try:
-                parsed_result = json.loads(cleaned_response)
-
-                # 验证解析结果的基本结构
-                if not isinstance(parsed_result, dict):
-                    logger.error(f"AI响应不是有效的JSON对象，类型: {type(parsed_result)}")
-                    return self._create_ai_error_result("AI响应格式不正确，期望JSON对象")
-
-                score = parsed_result.get("security_score")
-                items = parsed_result.get("vulnerabilities")
-                advice = parsed_result.get("recommendations")
-                if (type(score) is not int or not 0 <= score <= 100
-                        or not isinstance(items, list) or not all(isinstance(v, dict) for v in items)
-                        or not isinstance(advice, list) or not all(isinstance(a, str) for a in advice)):
-                    return self._create_ai_error_result("AI响应字段缺失或类型错误")
-                for item in items:
-                    confidence = item.get("confidence", 0.8)
-                    if (not isinstance(item.get("type"), str)
-                            or item.get("severity") not in ("low", "medium", "high", "critical")
-                            or type(item.get("line")) is not int
-                            or type(confidence) not in (int, float) or not 0 <= confidence <= 1
-                            or not all(isinstance(item.get(key, ""), str)
-                                       for key in ("description", "remediation", "code_snippet"))):
-                        return self._create_ai_error_result("AI响应中的问题字段无效")
-                return parsed_result
-            except json.JSONDecodeError:
-                return self._create_ai_error_result("AI响应不是有效的JSON")
-
-        except openai.RateLimitError:
-            return self._create_ai_error_result("OpenAI API请求频率超限, 请稍后再试")
-        except openai.APIConnectionError:
-            return self._create_ai_error_result("无法连接到OpenAI API服务")
-        except openai.AuthenticationError:
-            return self._create_ai_error_result("OpenAI API认证失败, 请检查API密钥")
-        except Exception as e:
-            logger.error(f"AI分析出错: {e}.")
-            return self._create_ai_error_result(f"AI分析出错: {str(e)}.")
-
-    def _build_enhanced_analysis_prompt(self, content: str, pre_analysis: Dict[str, Any]) -> str:
-        """构建增强的分析提示词"""
-        vulnerability_types = """
-请重点检查以下安全漏洞类型：
-
-【高危漏洞】
-1. SQL注入：字符串拼接、参数化查询不当、ORM误用
-2. 命令注入：os.system、subprocess、shell=True
-3. 代码注入：eval、exec、pickle.loads、yaml.load
-4. 反序列化漏洞：pickle、不安全的序列化
-5. 路径遍历：../、绝对路径、文件包含
-6. 硬编码敏感信息：API密钥、密码、私钥、证书
-
-【中危漏洞】
-1. 弱加密算法：MD5、SHA1、DES、RC4
-2. 不安全的随机数：random模块用于安全场景
-3. XSS漏洞：模板渲染、HTML输出未转义
-4. SSRF漏洞：未验证的URL请求、内网访问
-5. 不安全的直接对象引用：IDOR、权限绕过
-6. 会话管理问题：可预测会话ID、过期时间
-
-【低危漏洞】
-1. 信息泄露：详细错误信息、调试信息
-2. 不安全的HTTP头：CSP缺失、XSS保护
-3. 代码质量问题：硬编码数值、魔法数字
-4. 资源管理：文件句柄未关闭、内存泄漏
-"""
-
-        prompt = f"""
-请对以下Python代码进行深度安全分析：
-
-文件统计信息：
-- 总行数: {pre_analysis['total_lines']}
-- 代码行数: {pre_analysis['code_lines']}
-- 导入模块数: {len(pre_analysis['import_statements'])}
-- 函数定义数: {len(pre_analysis['function_definitions'])}
-- 类定义数: {len(pre_analysis['class_definitions'])}
-
-代码内容：
-```python
-{content}
-```
-
-{vulnerability_types}
-
-分析要求：
-1. 逐行仔细分析代码，识别所有潜在的安全问题
-2. 对每个发现的问题提供详细的解释和影响分析
-3. 给出具体的修复代码示例
-4. 评估问题的严重程度和利用难度
-5. 提供预防类似问题的开发建议
-
-请严格按照JSON格式返回分析结果，确保数据结构完整且符合要求。
-"""
-        return prompt
+        score = parsed_result.get("security_score")
+        items = parsed_result.get("vulnerabilities")
+        advice = parsed_result.get("recommendations")
+        if (type(score) is not int or not 0 <= score <= 100
+                or not isinstance(items, list) or not all(isinstance(v, dict) for v in items)
+                or not isinstance(advice, list) or not all(isinstance(a, str) for a in advice)):
+            return self._create_ai_error_result("AI响应字段缺失或类型错误")
+        for item in items:
+            confidence = item.get("confidence", 0.8)
+            if (not isinstance(item.get("type"), str)
+                    or item.get("severity") not in ("low", "medium", "high", "critical")
+                    or type(item.get("line")) is not int
+                    or type(confidence) not in (int, float) or not 0 <= confidence <= 1
+                    or not all(isinstance(item.get(key, ""), str)
+                               for key in ("description", "remediation", "code_snippet"))):
+                return self._create_ai_error_result("AI响应中的问题字段无效")
+        return parsed_result
 
     def _convert_ai_result(
         self, file_path: Path, content: str, ai_result: Dict[str, Any], severity_filter: SeverityLevel
@@ -336,7 +150,7 @@ class AICodeAnalyzer(BaseCodeAnalyzer):
         recommendations.add("实施代码审查流程")
         recommendations.add("使用自动化安全测试工具")
 
-        return list(recommendations)
+        return sorted(recommendations)
 
     def _create_ai_error_result(self, error_message: str) -> Dict[str, Any]:
         """创建AI分析错误结果"""
@@ -346,6 +160,208 @@ class AICodeAnalyzer(BaseCodeAnalyzer):
             "recommendations": [f"AI分析出错: {error_message}"],
             "summary": "AI分析失败",
         }
+
+
+class AICodeAnalyzer(_ModelAnalyzer):
+    """增强版AI代码分析器"""
+
+    def __init__(
+        self, model: str = "gpt-4o-mini", timeout: int = 60, max_retries: int = 3, base_url: Optional[str] = None
+    ):
+        super().__init__()
+        self.privacy_mode = "basic"
+        self.privacy = RegexPrivacyManager()
+        self.model = model
+        self.timeout = timeout
+        self.max_retries = max_retries
+        self.base_url = base_url
+        self.client = None
+        self._initialize_client()
+
+    def _initialize_client(self) -> None:
+        """初始化AI客户端"""
+        api_key = os.getenv("OPENAI_API_KEY")
+        if not api_key:
+            logger.warning("OpenAI API密钥未设置, AI分析器将处于不可用状态")
+            return
+
+        try:
+            self.client = AsyncOpenAI(
+                api_key=api_key, base_url=self.base_url, timeout=self.timeout, max_retries=self.max_retries
+            )
+        except Exception as e:
+            logger.error(f"初始化OpenAI客户端失败: {e}.")
+            self.client = None
+
+    async def analyze_file(self, file_path: Path, severity_filter: SeverityLevel = SeverityLevel.LOW) -> AnalysisResult:
+        """分析单个文件"""
+        if not self.client:
+            return self._create_error_result(file_path, "AI分析器未初始化，请检查API密钥配置")
+
+        try:
+            # 预分析
+            content = self._read_file_safely(file_path)
+            if content is None:
+                return self._create_error_result(file_path, "无法读取文件内容")
+
+            content = self.privacy.sanitize_code(content, self.privacy_mode)
+            pre_analysis = pre_analysis_info_to_dict(self._pre_analyze_content(content))
+
+            # AI深度分析
+            # Cover connection setup, all SDK retries and backoff with one file budget.
+            try:
+                ai_analysis = await asyncio.wait_for(
+                    self._ai_security_analysis(content, pre_analysis), timeout=self.timeout
+                )
+            except asyncio.TimeoutError:
+                return self._create_error_result(file_path, "AI 请求超时")
+
+            # 转换结果格式
+            result = self._convert_ai_result(file_path, content, ai_analysis, severity_filter)
+
+            return result
+
+        except Exception as e:
+            logger.error(f"AI分析文件失败 {file_path}: {e}.")
+            return self._create_error_result(file_path, f"AI分析失败: {str(e)}.")
+
+    async def _ai_security_analysis(self, content: str, pre_analysis: Dict[str, Any]) -> Dict[str, Any]:
+        """使用AI进行深度安全分析"""
+        if not self.client:
+            return self._create_ai_error_result("AI客户端未初始化")
+
+        # 构建增强的分析提示词
+        prompt = self._build_enhanced_analysis_prompt(content, pre_analysis)
+
+        try:
+            response = await self.client.chat.completions.create(
+                model=self.model,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": """你是一位顶级的代码安全审计专家，专门负责Python代码安全分析。
+你的任务是深度分析代码中的安全漏洞，并按照严格的JSON格式返回结果。
+
+分析要求：
+1. 识别所有类型的安全漏洞（Web安全、加密问题、逆向工程风险）
+2. 为每个漏洞提供准确的严重度评级（critical/high/medium/low）
+3. 提供具体的修复建议和最佳实践
+4. 给出整体安全评分（0-100分）
+5. 标注相关的CWE编号和OWASP分类（如果适用）
+6. 提供检测置信度（0.0-1.0）
+
+返回格式必须严格遵循JSON结构：
+{
+    "vulnerabilities": [
+        {
+            "type": "漏洞类型",
+            "severity": "critical|high|medium|low",
+            "line": 行号,
+            "description": "详细描述",
+            "remediation": "修复建议",
+            "code_snippet": "相关代码片段",
+            "confidence": 0.95,
+            "cwe_id": "CWE-79",
+            "owasp_category": "A03:2021 – Injection"
+        }
+    ],
+    "security_score": 75,
+    "recommendations": ["建议1", "建议2"],
+    "summary": "整体安全评估摘要"
+}""",
+                    },
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=0.1,
+                max_tokens=4000,
+                response_format={"type": "json_object"},  # 强制JSON格式输出
+            )
+
+            # 解析AI响应 - 增强错误处理
+            ai_response = response.choices[0].message.content
+
+            # 先验证响应内容不为空
+            if not ai_response or not ai_response.strip():
+                logger.error("AI响应内容为空")
+                return self._create_ai_error_result("AI响应内容为空")
+
+            # 尝试清理响应内容，移除可能的非JSON字符
+            cleaned_response = ai_response.strip()
+
+            try:
+                parsed_result = json.loads(cleaned_response)
+
+                return self._validate_response(parsed_result)
+            except json.JSONDecodeError:
+                return self._create_ai_error_result("AI响应不是有效的JSON")
+
+        except openai.RateLimitError:
+            return self._create_ai_error_result("OpenAI API请求频率超限, 请稍后再试")
+        except openai.APITimeoutError:
+            return self._create_ai_error_result("AI 请求超时")
+        except openai.APIConnectionError:
+            return self._create_ai_error_result("无法连接到OpenAI API服务")
+        except openai.AuthenticationError:
+            return self._create_ai_error_result("OpenAI API认证失败, 请检查API密钥")
+        except Exception as e:
+            logger.error("AI 请求失败: %s", type(e).__name__)
+            return self._create_ai_error_result("AI 请求失败或服务响应无效")
+
+    def _build_enhanced_analysis_prompt(self, content: str, pre_analysis: Dict[str, Any]) -> str:
+        """构建增强的分析提示词"""
+        vulnerability_types = """
+请重点检查以下安全漏洞类型：
+
+【高危漏洞】
+1. SQL注入：字符串拼接、参数化查询不当、ORM误用
+2. 命令注入：os.system、subprocess、shell=True
+3. 代码注入：eval、exec、pickle.loads、yaml.load
+4. 反序列化漏洞：pickle、不安全的序列化
+5. 路径遍历：../、绝对路径、文件包含
+6. 硬编码敏感信息：API密钥、密码、私钥、证书
+
+【中危漏洞】
+1. 弱加密算法：MD5、SHA1、DES、RC4
+2. 不安全的随机数：random模块用于安全场景
+3. XSS漏洞：模板渲染、HTML输出未转义
+4. SSRF漏洞：未验证的URL请求、内网访问
+5. 不安全的直接对象引用：IDOR、权限绕过
+6. 会话管理问题：可预测会话ID、过期时间
+
+【低危漏洞】
+1. 信息泄露：详细错误信息、调试信息
+2. 不安全的HTTP头：CSP缺失、XSS保护
+3. 代码质量问题：硬编码数值、魔法数字
+4. 资源管理：文件句柄未关闭、内存泄漏
+"""
+
+        prompt = f"""
+请对以下Python代码进行深度安全分析：
+
+文件统计信息：
+- 总行数: {pre_analysis['total_lines']}
+- 代码行数: {pre_analysis['code_lines']}
+- 导入模块数: {len(pre_analysis['import_statements'])}
+- 函数定义数: {len(pre_analysis['function_definitions'])}
+- 类定义数: {len(pre_analysis['class_definitions'])}
+
+代码内容：
+```python
+{content}
+```
+
+{vulnerability_types}
+
+分析要求：
+1. 逐行仔细分析代码，识别所有潜在的安全问题
+2. 对每个发现的问题提供详细的解释和影响分析
+3. 给出具体的修复代码示例
+4. 评估问题的严重程度和利用难度
+5. 提供预防类似问题的开发建议
+
+请严格按照JSON格式返回分析结果，确保数据结构完整且符合要求。
+"""
+        return prompt
 
     def get_analyzer_info(self) -> Dict[str, Any]:
         """获取分析器信息"""
@@ -392,7 +408,7 @@ class OfflineAIModel:
         return {"vulnerabilities": [], "security_score": 100, "recommendations": ["离线模型分析结果"]}
 
 
-class LocalLLMAnalyzer(BaseCodeAnalyzer):
+class LocalLLMAnalyzer(_ModelAnalyzer):
     """本地LLM分析器（支持Ollama、LMStudio等）"""
 
     def __init__(self, model_name: str = "codellama", base_url: str = "http://localhost:11434"):
@@ -433,6 +449,7 @@ class LocalLLMAnalyzer(BaseCodeAnalyzer):
                     "model": self.model_name,
                     "prompt": prompt,
                     "stream": False,
+                    "format": "json",
                     "options": {"temperature": 0.1, "top_p": 0.9},
                 },
             )
@@ -474,21 +491,16 @@ class LocalLLMAnalyzer(BaseCodeAnalyzer):
         self, file_path: Path, content: str, llm_result: Dict[str, Any], severity_filter: SeverityLevel
     ) -> AnalysisResult:
         """解析本地LLM结果"""
-        # 解析响应文本中的JSON
         try:
-            response_text = llm_result.get("response", "")
-            # 尝试从响应中提取JSON
-            import re
+            parsed = json.loads(llm_result["response"])
+        except (KeyError, ValueError, TypeError):
+            return self._create_error_result(file_path, "本地模型响应不是有效的 JSON")
+        return self._convert_ai_result(file_path, content, self._validate_response(parsed), severity_filter)
 
-            json_match = re.search(r"\{.*\}", response_text, re.DOTALL)
-            if json_match:
-                analysis_result = json.loads(json_match.group())
-            else:
-                analysis_result = {"vulnerabilities": [], "security_score": 100, "recommendations": []}
-        except Exception:
-            analysis_result = {"vulnerabilities": [], "security_score": 100, "recommendations": []}
-
-        return self._convert_ai_result(file_path, content, analysis_result, severity_filter)
+    async def aclose(self) -> None:
+        if self.client:
+            await self.client.aclose()
+            self.client = None
 
     def get_analyzer_info(self) -> Dict[str, Any]:
         """获取分析器信息"""

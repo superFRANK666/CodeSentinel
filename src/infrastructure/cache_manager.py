@@ -293,10 +293,11 @@ class MemoryCacheManager(ICacheManager):
         """缓存分析结果"""
         current_time = time.time()
 
-        # 如果缓存已满,清理最旧的条目
+        if self.max_size <= 0 or result.analysis_status != "completed":
+            return
+        self._cache.pop(file_hash, None)
         if len(self._cache) >= self.max_size:
-            oldest_key = min(self._cache.keys(), key=lambda k: self._cache[k][1])
-            del self._cache[oldest_key]
+            del self._cache[next(iter(self._cache))]
 
         self._cache[file_hash] = (result, current_time)
 

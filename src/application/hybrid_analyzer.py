@@ -133,14 +133,14 @@ class HybridCodeAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
         merged_vulnerabilities = self._deduplicate_vulnerabilities(all_vulnerabilities)
 
         # 合并推荐建议
-        all_recommendations = list(set(local_result.recommendations + ai_result.recommendations))
+        all_recommendations = sorted(set(local_result.recommendations + ai_result.recommendations))
 
         # 计算综合安全评分 - 使用更智能的合并逻辑
         security_score = self._calculate_merged_security_score(local_result.security_score, ai_result.security_score)
 
         # 合并预分析信息
         merged_pre_analysis = {
-            **local_result.pre_analysis_info,
+            **(local_result.pre_analysis_info or {}),
             "ai_analysis": {
                 "model_info": getattr(self.ai_analyzer, "model", "unknown"),
                 "analysis_timestamp": asyncio.get_event_loop().time(),
@@ -284,7 +284,7 @@ class AnalysisStrategy:
             "import_count": len([line for line in lines if line.strip().startswith(("import ", "from "))]),
             "function_count": content.count("def "),
             "class_count": content.count("class "),
-            "control_structures": content.count(("if ", "for ", "while ")),
+            "control_structures": sum(line.lstrip().startswith(("if ", "for ", "while ")) for line in lines),
             "string_literals": len(re.findall(r'["\'].*?["\']', content)),
         }
 

@@ -17,9 +17,15 @@ The installed command and `python main.py` share the same parser. Run either wit
 - JSON on stdout contains the report alone. Logs and progress go to stderr. Inspect `summary.failed_files`, `summary.cache_hits` and `results[].analysis_status`. Partial hybrid results retain the local findings.
 - HTML is self-contained. Filter by path or focus on files with findings and incomplete scans. The per-file entries work without JavaScript.
 - Scope excludes symbolic links, nested .git, .venv and node_modules directories and files larger than 1024 KB by default. Use `--include '*.py'` for Python-only scans. A zero finding count describes only the selected files.
-- Use `--config custom.json` for Python settings. See [the Python defaults](../config/default.json). The wrapper uses a separate [configuration](../codesentinel.config.json). Both the Python JSON setting `analyzer.max_file_size` and CLI option `--max-file-size` use KB.
+- Use `--config custom.json` or `--config custom.yaml` for Python settings. See [the Python defaults](../config/default.json). The wrapper uses a separate [configuration](../codesentinel.config.json). Both the Python configuration setting `analyzer.max_file_size` and CLI option `--max-file-size` use KB.
 - The default engine runs locally. Explicit Python AI or hybrid mode can send source to the configured provider. The default basic redaction uses patterns and can miss sensitive text. Keep sensitive work local. Use a trusted working directory for configuration and .env files. Plugins require an explicit trusted `CODESENTINEL_PLUGIN_DIR`.
 - Local Python cache files under `.codesentinel/python-cache` and reports can contain snippets. Use `--no-cache` to disable reads and writes. Clear older caches separately after checking their contents. The command no longer deletes the generic cache directory.
+
+## Resource and network limits
+
+Use `--workers 1` to limit file concurrency and the local detector pool on smaller machines. The Python AI timeout (`analyzer.api_timeout` or `REQUEST_TIMEOUT`, in seconds) covers one file including retries and backoff. Set `MAX_RETRIES=0` to disable retries. Failed or partial scans are excluded from the cache. Incomplete local and chunked results use a score of -1 when a reliable score is unavailable. Check the status before interpreting a score.
+
+The optional in-memory SimpleAuthManager accepts only keys registered with `add_api_key`. It is separate from provider authentication and does not manage OpenAI credentials.
 
 ## Optional JavaScript and TypeScript tooling
 

@@ -281,6 +281,7 @@ def create_border(width: int, border_style: str = "double", title: str = "") -> 
 
 def create_progress_bar(percentage: float, width: int = 40, style: str = "modern") -> str:
     """创建进度条"""
+    percentage = min(100, max(0, percentage))
     pb = PROGRESS_BARS[style]
     filled_length = int(width * percentage / 100)
     empty_length = width - filled_length

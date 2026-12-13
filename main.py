@@ -46,13 +46,15 @@ class SecurityAuditCLI:
         self.error_handler: Optional[IErrorHandler] = None
         self.app_config: Optional[AppConfig] = None
 
-    async def initialize(self, config_path: Optional[str] = None) -> bool:
+    async def initialize(self, config_path: Optional[str] = None, workers: Optional[int] = None) -> bool:
         """初始化应用程序"""
         try:
             logger.info("正在初始化安全审计工具...")
 
             # 加载配置
             await self._load_configuration(config_path)
+            if workers is not None:
+                self.app_config.analyzer.concurrent_limit = workers
 
             # 初始化依赖注入容器
             await initialize_container(self.app_config)
@@ -79,8 +81,9 @@ class SecurityAuditCLI:
         try:
             # 创建配置管理器
             if not self.container.is_registered(IConfigManager):
-                from src.infrastructure.config_manager import JsonConfigManager
-                self.container.register(IConfigManager, JsonConfigManager())
+                from src.infrastructure.config_manager import ConfigManagerFactory
+                kind = "yaml" if config_path and Path(config_path).suffix.lower() in {".yaml", ".yml"} else "json"
+                self.container.register(IConfigManager, ConfigManagerFactory.create_config_manager(kind))
             self.config_manager = self.container.resolve(IConfigManager)
 
             # 加载配置
@@ -393,7 +396,7 @@ class SecurityAuditCLI:
 
     @staticmethod
     def _cache_key(path, engine, severity):
-        digest = hashlib.sha256(repr(("local-v2", path.resolve(), engine, severity.value)).encode())
+        digest = hashlib.sha256(repr(("local-v3", path.resolve(), engine, severity.value)).encode())
         with path.open("rb") as source:
             while chunk := source.read(65536):
                 digest.update(chunk)
@@ -668,7 +671,7 @@ class SecurityAuditCLI:
         """显示配置菜单"""
         print("\n⚙️ 配置设置")
         print("-" * 30)
-        print("使用 --config 指定 JSON 配置，默认读取 config/config.json 或 config/default.json。")
+        print("使用 --config 指定 JSON 或 YAML 配置，默认读取 config/config.json 或 config/default.json。")
         print("analyzer.concurrent_limit 控制并发数，analyzer.cache_enabled 控制缓存。")
         print("通过环境变量或 .env 设置 OPENAI_API_KEY、OPENAI_MODEL、REQUEST_TIMEOUT 和 MAX_RETRIES。")
         input("\n按回车键返回主菜单...")
@@ -725,10 +728,10 @@ class SecurityAuditCLI:
                 client = self.container.resolve(ICodeAnalyzer, "ai").client
                 if client:
                     await client.close()
-            cleanup_container()
-            logger.info("✅ 资源清理完成")
         except Exception as e:
-            logger.error(f"资源清理失败: {e}")
+            logger.error(f"关闭 AI 客户端失败: {e}")
+        finally:
+            cleanup_container()
 
 
 async def run_cli() -> int:
@@ -741,7 +744,7 @@ async def run_cli() -> int:
     if interactive and not sys.stdin.isatty():
         parser.error("请指定文件或目录")
     try:
-        if not await cli.initialize(args.config):
+        if not await cli.initialize(args.config, args.workers):
             return 1
         if interactive:
             return 0 if await cli.show_interactive_mode() else 1

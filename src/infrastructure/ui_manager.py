@@ -14,7 +14,7 @@ try:
     import colorama
     from colorama import Fore, Style
 
-    colorama.init(autoreset=True)
+    colorama.just_fix_windows_console()
     COLORAMA_AVAILABLE = True
 except ImportError:
     COLORAMA_AVAILABLE = False
@@ -201,8 +201,9 @@ class UIManager:
 
     def show_progress_bar(self, current: int, total: int, message: str = "Progress") -> None:
         """显示进度条"""
-        if total == 0:
+        if total <= 0:
             return
+        current = min(max(current, 0), total)
 
         percentage = (current / total) * 100
         bar_length = 40

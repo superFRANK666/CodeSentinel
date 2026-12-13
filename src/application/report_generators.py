@@ -191,18 +191,13 @@ class ConsoleReportGenerator(BaseReportGenerator):
         print(f"\n📄 文件 {index}: {file_path}")
         print("-" * 50)
 
-        if status != "completed" and not vulnerabilities:
-            error_msg = (
-                file_result.recommendations[0]
-                if file_result.recommendations
-                else "未知错误"
-            )
-            print(f"❌ 分析失败: {error_msg}")
-            return
-
-        # 显示安全评分
-        score_color = self._get_score_color(security_score)
-        print(f"🔒 安全评分: {score_color}{security_score}/100")
+        if status != "completed":
+            print("⚠️ 分析未完成: " + next(iter(file_result.recommendations), "未知错误"))
+            if not vulnerabilities:
+                return
+        else:
+            score_color = self._get_score_color(security_score)
+            print(f"🔒 安全评分: {score_color}{security_score}/100")
 
         if not vulnerabilities:
             print("✅ 未检测到安全漏洞")
@@ -288,9 +283,9 @@ class ConsoleReportGenerator(BaseReportGenerator):
             print(f"   ⚠️ {stats['failed_files']} 个文件未完成分析，请检查错误后重试")
         elif total_vulnerabilities == 0:
             print("   ✅ 代码安全性良好，未发现明显漏洞")
-        elif stats["risk_assessment"] == "极高风险":
+        elif stats["risk_assessment"].rstrip(".") == "极高风险":
             print("   🚨 发现严重安全问题，需要立即处理")
-        elif stats["risk_assessment"] == "高风险":
+        elif stats["risk_assessment"].rstrip(".") == "高风险":
             print("   ⚠️  发现较多安全问题，需要尽快修复")
         else:
             print("   ℹ️  发现少量安全问题，建议及时修复")
@@ -405,20 +400,14 @@ class MarkdownReportGenerator(BaseReportGenerator):
 
         section = f"""### 📄 文件 {index}: `{file_path}`\n\n"""
 
-        if status != "completed" and not vulnerabilities:
-            error_msg = (
-                file_result.recommendations[0]
-                if file_result.recommendations
-                else "未知错误."
-            )
-            section += f"\n❌ **分析失败**: {error_msg}\n\n"
-            return section
-
-        # 安全评分
-        score_color = (
-            "🟢" if security_score >= 80 else "🟡" if security_score >= 60 else "🔴"
-        )
-        section += f"**🔒 安全评分**: {score_color} {security_score}/100\n\n"
+        if status != "completed":
+            reason = next(iter(file_result.recommendations), "未知错误")
+            section += f"⚠️ **分析未完成**: {reason}\n\n"
+            if not vulnerabilities:
+                return section
+        else:
+            score_color = "🟢" if security_score >= 80 else "🟡" if security_score >= 60 else "🔴"
+            section += f"**🔒 安全评分**: {score_color} {security_score}/100\n\n"
 
         if not vulnerabilities:
             section += "✅ **未检测到安全漏洞**.\n\n"

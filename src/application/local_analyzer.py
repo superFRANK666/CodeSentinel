@@ -90,6 +90,9 @@ class LocalCodeAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
 
         # 生成推荐建议
         recommendations = self._generate_recommendations(vulnerabilities)
+        failed = pre_analysis_dict.get("failed_detectors", [])
+        if failed:
+            recommendations.insert(0, "部分检测器运行失败: " + ", ".join(failed))
 
         # 计算分析时间
         end_time = asyncio.get_event_loop().time()
@@ -98,9 +101,9 @@ class LocalCodeAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
         return AnalysisResult(
             file_path=str(file_path),
             file_size=len(content),
-            analysis_status="completed",
+            analysis_status="partial" if failed else "completed",
             vulnerabilities=vulnerabilities,
-            security_score=security_score,
+            security_score=-1 if failed else security_score,
             recommendations=recommendations,
             analysis_time=analysis_time,
             pre_analysis_info={**pre_analysis_dict, "ast_analysis": ast_analysis},
@@ -323,11 +326,9 @@ class LocalCodeAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
 
             def _get_node_type(self, node):
                 """获取节点类型"""
-                if isinstance(node, ast.Str):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
                     return "string"
-                elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                    return "string"
-                elif isinstance(node, ast.Num):
+                elif isinstance(node, ast.Constant) and type(node.value) in (int, float, complex):
                     return "number"
                 elif isinstance(node, ast.Name):
                     return "variable"
@@ -431,10 +432,11 @@ class LocalCodeAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
         results = await asyncio.gather(*detection_tasks, return_exceptions=True)
 
         # 合并结果
-        for result in results:
+        for detector, result in zip(self.detectors, results):
             if isinstance(result, list):
                 all_vulnerabilities.extend(result)
             elif isinstance(result, Exception):
+                pre_analysis.setdefault("failed_detectors", []).append(type(detector).__name__)
                 logger.warning(f"检测器运行失败: {result}")
 
         # 按严重度过滤
@@ -463,16 +465,9 @@ class LocalCodeAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
         self, detector, content: str, file_path: Path, pre_analysis: Dict[str, Any], ast_analysis: Dict[str, Any]
     ) -> List[Vulnerability]:
         """运行单个检测器"""
-        try:
-            # 在executor中运行检测器（防止阻塞）
-            loop = asyncio.get_event_loop()
-            vulnerabilities = await loop.run_in_executor(
-                self.executor, detector.detect_vulnerabilities, content, file_path, pre_analysis, ast_analysis
-            )
-            return vulnerabilities
-        except Exception as e:
-            logger.error(f"检测器 {detector.__class__.__name__} 运行失败: {e}.")
-            return []
+        return await asyncio.get_running_loop().run_in_executor(
+            self.executor, detector.detect_vulnerabilities, content, file_path, pre_analysis, ast_analysis
+        )
 
     def _deduplicate_vulnerabilities(self, vulnerabilities: List[Vulnerability]) -> List[Vulnerability]:
         """去重漏洞"""

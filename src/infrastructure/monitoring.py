@@ -10,10 +10,10 @@ import json
 import logging
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 import psutil
 
@@ -56,29 +56,22 @@ class MetricsCollector:
 
     def __init__(self):
         self._metrics = PerformanceMetrics()
-        self._ai_response_times: List[float] = []
-        self._analysis_times: List[float] = []
         self._lock = threading.Lock()
         self._start_time = time.time()
 
     def record_file_analysis(self, analysis_time: float, file_size: int) -> None:
         """记录文件分析"""
         with self._lock:
-            self._analysis_times.append(analysis_time)
             self._metrics.total_files_analyzed += 1
             self._metrics.total_analysis_time += analysis_time
 
-            # 计算平均分析时间
-            if self._analysis_times:
-                self._metrics.average_analysis_time = sum(self._analysis_times) / len(self._analysis_times)
-                self._metrics.files_per_second = (
-                    1.0 / self._metrics.average_analysis_time if self._metrics.average_analysis_time > 0 else 0.0
-                )
+            average = self._metrics.total_analysis_time / self._metrics.total_files_analyzed
+            self._metrics.average_analysis_time = average
+            self._metrics.files_per_second = 1 / average if average > 0 else 0.0
 
     def record_ai_api_call(self, response_time: float, success: bool) -> None:
         """记录AI API调用"""
         with self._lock:
-            self._ai_response_times.append(response_time)
             self._metrics.ai_api_calls += 1
 
             if not success:
@@ -90,9 +83,9 @@ class MetricsCollector:
                     (self._metrics.ai_api_calls - self._metrics.ai_api_errors) / self._metrics.ai_api_calls
                 ) * 100.0
 
-            # 计算平均响应时间
-            if self._ai_response_times:
-                self._metrics.ai_average_response_time = sum(self._ai_response_times) / len(self._ai_response_times)
+            # 在线均值避免长期运行时保留每次请求的样本。
+            previous = self._metrics.ai_average_response_time
+            self._metrics.ai_average_response_time += (response_time - previous) / self._metrics.ai_api_calls
 
     def record_cache_operation(self, hit: bool) -> None:
         """记录缓存操作"""
@@ -110,16 +103,13 @@ class MetricsCollector:
     def update_system_metrics(self) -> None:
         """更新系统资源使用指标"""
         try:
-            # 获取内存使用情况
-            memory_info = psutil.virtual_memory()
-            self._metrics.memory_usage_mb = memory_info.used / (1024 * 1024)
-
-            # 获取CPU使用率
-            self._metrics.cpu_usage_percent = psutil.cpu_percent(interval=0.1)
-
-            # 获取磁盘使用情况
-            disk_info = psutil.disk_usage(".")
-            self._metrics.disk_usage_mb = (disk_info.total - disk_info.free) / (1024 * 1024)
+            memory = psutil.virtual_memory()
+            cpu = psutil.cpu_percent(interval=None)
+            disk = psutil.disk_usage(".")
+            with self._lock:
+                self._metrics.memory_usage_mb = memory.used / (1024 * 1024)
+                self._metrics.cpu_usage_percent = cpu
+                self._metrics.disk_usage_mb = (disk.total - disk.free) / (1024 * 1024)
 
         except Exception as e:
             logger.warning(f"更新系统指标失败: {e}")
@@ -127,15 +117,13 @@ class MetricsCollector:
     def get_metrics(self) -> PerformanceMetrics:
         """获取当前指标"""
         self.update_system_metrics()
-        self._metrics.timestamp = datetime.now().isoformat()
-        return self._metrics
+        with self._lock:
+            return replace(self._metrics, timestamp=datetime.now().isoformat())
 
     def reset_metrics(self) -> None:
         """重置指标"""
         with self._lock:
             self._metrics = PerformanceMetrics()
-            self._ai_response_times.clear()
-            self._analysis_times.clear()
             self._start_time = time.time()
 
     def get_uptime_seconds(self) -> float:
@@ -173,7 +161,10 @@ class HealthChecker:
                 checks[name] = result
 
                 # 如果有任何检查失败,整体状态为不健康
-                if result.get("status") != "healthy":
+                if result.get("status") == "warning":
+                    if overall_status == "healthy":
+                        overall_status = "warning"
+                elif result.get("status") != "healthy":
                     overall_status = "unhealthy"
 
             except Exception as e:
@@ -260,6 +251,8 @@ class MonitoringService:
 
     def start_monitoring(self, interval: int = 60) -> None:
         """开始监控"""
+        if interval <= 0:
+            raise ValueError("监控间隔必须为正数")
         if self._monitoring_thread and self._monitoring_thread.is_alive():
             logger.warning("监控已经在运行中")
             return
@@ -280,12 +273,10 @@ class MonitoringService:
         """监控循环"""
         while not self._stop_monitoring.is_set():
             try:
-                # 更新系统指标
-                self.metrics_collector.update_system_metrics()
-
-                # 保存指标到文件
                 if self.metrics_file:
                     self.save_metrics_to_file()
+                else:
+                    self.metrics_collector.update_system_metrics()
 
                 logger.debug("监控指标已更新")
 

@@ -57,11 +57,24 @@ mypy src/
 ### Testing
 
 - Write tests for all new features
-- Maintain test coverage above 70%
+- Keep line coverage at or above 80% across main.py and src, including CLI subprocesses.
 - Run tests before committing:
   ```bash
-  pytest
+  python -m pytest tests -W error --cov-fail-under=80
   ```
+
+The Linux job runs this suite on Python 3.10–3.12. HTTP tests use a loopback server and a dummy API key. They exercise the SDK retry budget, disconnects, stalled responses and recovery without a provider account. For a constrained scan on Linux, run `python scripts/check_resource_limits.py`. It limits only the child process to one CPU, 384 MiB of virtual address space and 64 file descriptors. Both passes check the paths and cache counts for 1,000 small files. These limits simulate constrained hardware.
+
+For a Windows smoke test, install the test dependencies and PyInstaller 6 in a clean Windows Python 3.12 environment with PowerShell 7 on PATH. Run from the repository root in PowerShell.
+
+```powershell
+python -m PyInstaller --noconfirm --clean --onefile --name CodeSentinel --collect-data src.infrastructure main.py
+$env:CODESENTINEL_TEST_EXE = (Resolve-Path .\dist\CodeSentinel.exe).Path
+python -m pytest --no-cov -W error tests/integration/test_cli.py
+Remove-Item Env:CODESENTINEL_TEST_EXE
+```
+
+This suite exercises a newly built executable from a temporary working directory, including the CMD and PowerShell bridge. It does not sign or publish a release.
 
 ### Commit Messages
 
