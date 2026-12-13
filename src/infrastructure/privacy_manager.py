@@ -102,6 +102,9 @@ class RegexPrivacyManager(ICodePrivacyManager):
         """创建替换文本"""
         original_text = match.group(0)
 
+        if pattern_name in ("private_key", "certificate", "database_url"):
+            return replacement + "\n" * original_text.count("\n")
+
         # 保留原始格式（引号、赋值符号等）
         if "=" in original_text or ":" in original_text:
             # 处理赋值语句

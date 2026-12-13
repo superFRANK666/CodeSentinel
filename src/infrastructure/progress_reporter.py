@@ -18,6 +18,10 @@ from ..core.interfaces import IProgressReporter
 logger = logging.getLogger(__name__)
 
 
+def _progress_message(*args, **kwargs):
+    print(*args, file=sys.stderr, **kwargs)
+
+
 class BaseProgressReporter(IProgressReporter, ABC):
     """进度报告器基类 - 增强版本"""
 
@@ -34,7 +38,7 @@ class BaseProgressReporter(IProgressReporter, ABC):
         self._last_update_time = 0
         self._min_update_interval = 0.1  # 最小更新间隔(秒)
         self._progress_history: List[Dict[str, Any]] = []
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._eta_samples: List[float] = []  # 用于更准确的ETA计算
         self._max_eta_samples = 10
 
@@ -62,11 +66,11 @@ class BaseProgressReporter(IProgressReporter, ABC):
         current_time = time.time()
 
         with self._lock:
+            self.current = current
             # 检查更新间隔,避免过于频繁的更新
             if current_time - self._last_update_time < self._min_update_interval:
                 return
 
-            self.current = current
             self._last_update_time = current_time
 
             # 记录进度历史用于分析
@@ -195,7 +199,8 @@ class BaseProgressReporter(IProgressReporter, ABC):
 
     def increment(self, step: int = 1, message: str = "") -> None:
         """递增进度"""
-        self.update_progress(self.current + step, message)
+        with self._lock:
+            self.update_progress(self.current + step, message)
 
     def get_progress_percentage(self) -> float:
         """获取进度百分比"""
@@ -253,17 +258,17 @@ class TqdmProgressReporter(BaseProgressReporter):
         """进度开始时的回调"""
         if self.disable:
             if self.description:
-                print(f"开始: {self.description}")
+                _progress_message(f"开始: {self.description}")
             return
 
         try:
             self._progress_bar = self.tqdm(
-                total=self.total, desc=self.description, unit="文件", leave=True, file=sys.stdout
+                total=self.total, desc=self.description, unit="文件", leave=True, file=sys.stderr
             )
         except Exception:
             self.disable = True
             if self.description:
-                print(f"开始: {self.description}")
+                _progress_message(f"开始: {self.description}")
 
     def _on_update(self, message: str = "") -> None:
         """进度更新时的回调 - 增强版本"""
@@ -272,7 +277,7 @@ class TqdmProgressReporter(BaseProgressReporter):
                 percentage = self.get_progress_percentage()
                 eta = self.get_estimated_time_remaining()
                 eta_str = self._format_time(eta)
-                print(f"进度: {percentage:.1f}% - {message} (预计剩余: {eta_str})")
+                _progress_message(f"进度: {percentage:.1f}% - {message} (预计剩余: {eta_str})")
             return
 
         if self._progress_bar:
@@ -330,7 +335,7 @@ class TqdmProgressReporter(BaseProgressReporter):
         if self.disable:
             elapsed_time = self.get_elapsed_time()
             processing_rate = self.total / elapsed_time if elapsed_time > 0 else 0
-            print(
+            _progress_message(
                 f"✅ {self.description} 完成 ({self.total}个文件, {elapsed_time:.2f}秒, {processing_rate:.1f}文件/秒)"
             )
             return
@@ -343,10 +348,10 @@ class TqdmProgressReporter(BaseProgressReporter):
 
                 # 清除当前行并显示完成信息
                 self._progress_bar.clear()
-                print(f"✅ {self.description} 完成")
-                print(f"   📊 处理文件: {self.total}个")
-                print(f"   ⏱️  用时: {self._format_time(elapsed_time)}")
-                print(f"   ⚡ 处理速度: {processing_rate:.1f}文件/秒")
+                _progress_message(f"✅ {self.description} 完成")
+                _progress_message(f"   📊 处理文件: {self.total}个")
+                _progress_message(f"   ⏱️  用时: {self._format_time(elapsed_time)}")
+                _progress_message(f"   ⚡ 处理速度: {processing_rate:.1f}文件/秒")
 
                 self._progress_bar.close()
             except Exception as e:
@@ -356,10 +361,10 @@ class TqdmProgressReporter(BaseProgressReporter):
 
         # 显示子任务完成情况（如果有）
         if self._subtasks:
-            print("\n📋 子任务完成情况:")
+            _progress_message("\n📋 子任务完成情况:")
             for subtask in self._subtasks:
                 status_icon = "✅" if subtask["status"] == "completed" else "❌"
-                print(f"   {status_icon} {subtask['name']}: {subtask['description']}")
+                _progress_message(f"   {status_icon} {subtask['name']}: {subtask['description']}")
 
 
 class SimpleProgressReporter(BaseProgressReporter):
@@ -373,8 +378,8 @@ class SimpleProgressReporter(BaseProgressReporter):
     def _on_start(self) -> None:
         """进度开始时的回调"""
         if self.description:
-            print(f"🚀 开始: {self.description}")
-        print(f"📊 总计: {self.total} 个文件")
+            _progress_message(f"🚀 开始: {self.description}")
+        _progress_message(f"📊 总计: {self.total} 个文件")
 
     def _on_update(self, message: str = "") -> None:
         """进度更新时的回调"""
@@ -386,23 +391,23 @@ class SimpleProgressReporter(BaseProgressReporter):
             remaining = self.get_estimated_time_remaining()
 
             if self.show_percentage:
-                print(f"⏳ 进度: {percentage}% ({self.current}/{self.total})", end="")
+                _progress_message(f"⏳ 进度: {percentage}% ({self.current}/{self.total})", end="")
                 if remaining > 0:
-                    print(f" - 预计剩余：{remaining:.1f}秒")
+                    _progress_message(f" - 预计剩余：{remaining:.1f}秒")
                 else:
-                    print()
+                    _progress_message()
             else:
-                print(f"📈 已处理: {self.current}/{self.total}")
+                _progress_message(f"📈 已处理: {self.current}/{self.total}")
 
         if message:
-            print(f"  💡 {message}")
+            _progress_message(f"  💡 {message}")
 
     def _on_finish(self) -> None:
         """进度完成时的回调"""
         elapsed_time = self.get_elapsed_time()
-        print(f"✅ 完成: {self.description}")
-        print(f"📈 总计: {self.total} 个文件, 用时: {elapsed_time:.2f}秒")
-        print(f"⚡ 平均速度：{self.total / elapsed_time:.2f} 文件/秒" if elapsed_time > 0 else "")
+        _progress_message(f"✅ 完成: {self.description}")
+        _progress_message(f"📈 总计: {self.total} 个文件, 用时: {elapsed_time:.2f}秒")
+        _progress_message(f"⚡ 平均速度：{self.total / elapsed_time:.2f} 文件/秒" if elapsed_time > 0 else "")
 
 
 class LogProgressReporter(BaseProgressReporter):
@@ -413,8 +418,6 @@ class LogProgressReporter(BaseProgressReporter):
         self.logger = logger
 
         if self.logger is None:
-            import logging
-
             self.logger = logging.getLogger(__name__)
 
     def _on_start(self) -> None:

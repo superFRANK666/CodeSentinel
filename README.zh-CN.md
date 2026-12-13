@@ -16,7 +16,21 @@
 - 基线抑制：基于指纹的已知问题抑制
 - 可移植退出码：适合自动化流水线
 
-## 快速开始
+## 在 macOS、Linux 或 Windows 上运行源码
+
+在 Python 3.10 及以上版本的虚拟环境中运行下列命令。
+
+```sh
+python -m pip install .
+codesentinel src --format html --output reports/audit.html
+codesentinel src --workers 2 --progress --format json > reports/audit.json
+```
+
+Python 入口默认只在本地分析。HTML 报告支持按路径搜索、折叠文件和筛选未完成项。JSON 的 `summary.failed_files` 和 `summary.cache_hits` 分别显示未完成文件数和缓存命中数。扫描完成退出码为 0，扫描不完整为 1。策略门禁和 SARIF 使用 Windows 包装器。
+
+选择 AI 或混合模式可能向外部服务发送源码，正则脱敏无法保证清除所有敏感信息。缓存与报告中可能保留代码片段，可用 `--no-cache` 禁用缓存。插件目录需通过 `CODESENTINEL_PLUGIN_DIR` 显式指定。JS 和 TS 依赖安装方法见 [Python CLI 指南](docs/python-cli.md)。
+
+## Windows 发布版快速开始（需要 PowerShell 7+）
 
 ```powershell
 # 检查版本与环境

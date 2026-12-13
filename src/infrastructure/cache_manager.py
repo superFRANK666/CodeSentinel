@@ -9,7 +9,7 @@ import hashlib
 import json
 import logging
 import re
-import threading
+from tempfile import NamedTemporaryFile
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -26,28 +26,17 @@ class FileCacheManager(ICacheManager):
 
     def __init__(self, cache_dir: str = "./cache", ttl: int = 3600):
         self.cache_dir = Path(cache_dir)
-        self.cache_dir.mkdir(exist_ok=True)
-        self.ttl = ttl  # 缓存有效期（秒）
-        self._memory_cache: Dict[str, AnalysisResult] = {}
-        # 添加文件锁机制,防止并发访问冲突
-        self._file_locks: Dict[str, threading.Lock] = {}
-        self._global_lock = threading.Lock()
+        self.ttl = ttl
 
     def get_cached_result(self, file_hash: str) -> Optional[AnalysisResult]:
         """获取缓存的分析结果"""
         if not self._is_valid_file_hash(file_hash):
             return None
 
-        # 先检查内存缓存
-        if file_hash in self._memory_cache:
-            return self._memory_cache[file_hash]
-
-        # 检查文件缓存
-        cache_file = self._get_cache_file_path(file_hash)
-        if not cache_file.exists():
-            return None
-
         try:
+            cache_file = self._get_cache_file_path(file_hash)
+            if not cache_file.is_file():
+                return None
             # 检查缓存是否过期
             if self._is_cache_expired(cache_file):
                 self._remove_cache_file(file_hash)
@@ -57,76 +46,29 @@ class FileCacheManager(ICacheManager):
             with open(cache_file, "r", encoding="utf-8") as f:
                 cache_data = json.load(f)
 
-            # 反序列化分析结果
-            result = self._deserialize_result(cache_data)
-
-            # 存入内存缓存
-            self._memory_cache[file_hash] = result
-
-            return result
-
-        except Exception:
-            # 如果缓存读取失败,删除缓存文件
-            self._remove_cache_file(file_hash)
+            return self._deserialize_result(cache_data)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
             return None
 
-    def _get_file_lock(self, file_hash: str) -> threading.Lock:
-        """获取文件特定的锁"""
-        with self._global_lock:
-            if file_hash not in self._file_locks:
-                self._file_locks[file_hash] = threading.Lock()
-            return self._file_locks[file_hash]
-
     def cache_result(self, file_hash: str, result: AnalysisResult) -> None:
-        """缓存分析结果 - 线程安全版本"""
-        if not self._is_valid_file_hash(file_hash):
-            logger.warning(f"跳过非法缓存哈希: {file_hash}")
+        """跨进程写入时，每个写入者只清理自己的临时文件。"""
+        if not self._is_valid_file_hash(file_hash) or result.analysis_status != "completed":
             return
-
-        # 存入内存缓存
-        self._memory_cache[file_hash] = result
-
-        # 获取文件特定锁
-        file_lock = self._get_file_lock(file_hash)
-
-        # 使用文件锁防止并发写入冲突
-        with file_lock:
-            try:
-                cache_file = self._get_cache_file_path(file_hash)
-                cache_file.parent.mkdir(parents=True, exist_ok=True)
-
-                # 序列化分析结果
-                cache_data = self._serialize_result(result)
-                cache_data["_timestamp"] = time.time()
-                cache_data["_ttl"] = self.ttl
-
-                # 使用临时文件和原子重命名避免并发写入问题
-                temp_file = cache_file.with_suffix(".tmp")
-
-                try:
-                    with open(temp_file, "w", encoding="utf-8") as f:
-                        json.dump(cache_data, f, indent=2, ensure_ascii=False)
-
-                    # 原子重命名,确保缓存文件始终处于一致状态
-                    if temp_file.exists():
-                        if cache_file.exists():
-                            cache_file.unlink()
-                        temp_file.rename(cache_file)
-
-                except Exception:
-                    # 清理临时文件
-                    if temp_file.exists():
-                        try:
-                            temp_file.unlink()
-                        except Exception:
-                            pass
-                    raise
-
-                logger.debug(f"缓存文件写入成功: {cache_file}")
-
-            except Exception as e:
-                logger.warning(f"文件缓存写入失败 {file_hash}: {e}")
-                # 文件缓存失败不影响主流程
+        temporary = None
+        try:
+            target = self._get_cache_file_path(file_hash)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            data = self._serialize_result(result)
+            data.update(_timestamp=time.time(), _ttl=self.ttl)
+            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False) as stream:
+                temporary = Path(stream.name)
+                json.dump(data, stream, ensure_ascii=False)
+            temporary.replace(target)
+        except (OSError, ValueError, TypeError) as exc:
+            logger.warning("缓存写入失败: %s", exc)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
 
     def is_cache_valid(self, file_path: Path, file_hash: str) -> bool:
         """检查缓存是否有效 - 基于文件内容哈希的验证"""
@@ -175,50 +117,30 @@ class FileCacheManager(ICacheManager):
             logger.error(f"计算文件哈希失败 {file_path}: {e}")
             return ""  # 返回空字符串表示计算失败
 
+    def _entries(self):
+        if self.cache_dir.is_symlink():
+            return
+        for entry in self.cache_dir.glob("*/*.json"):
+            if (not entry.parent.is_symlink() and not entry.is_symlink()
+                    and self._is_valid_file_hash(entry.stem) and entry.parent.name == entry.stem[:2]):
+                yield entry
+
     def clear_cache(self) -> None:
-        """清空缓存"""
-        # 清空内存缓存
-        self._memory_cache.clear()
-
-        # 清空文件缓存
-        try:
-            import shutil
-
-            if self.cache_dir.exists():
-                shutil.rmtree(self.cache_dir)
-            self.cache_dir.mkdir(exist_ok=True)
-        except Exception:
-            pass
+        for entry in self._entries():
+            entry.unlink(missing_ok=True)
 
     def cleanup_expired_cache(self) -> int:
-        """清理过期的缓存文件,返回清理的文件数量"""
-        cleaned_count = 0
-
-        try:
-            if not self.cache_dir.exists():
-                return 0
-
-            current_time = time.time()
-
-            for cache_file in self.cache_dir.rglob("*.json"):
-                try:
-                    # 检查文件是否过期
-                    file_age = current_time - cache_file.stat().st_mtime
-                    if file_age > self.ttl:
-                        cache_file.unlink()
-                        cleaned_count += 1
-                except Exception:
-                    continue
-
-        except Exception:
-            pass
-
-        return cleaned_count
+        count = 0
+        for entry in self._entries():
+            if self._is_cache_expired(entry):
+                entry.unlink(missing_ok=True)
+                count += 1
+        return count
 
     def get_cache_stats(self) -> Dict[str, Any]:
         """获取缓存统计信息"""
         stats = {
-            "memory_cache_size": len(self._memory_cache),
+            "memory_cache_size": 0,
             "cache_dir": str(self.cache_dir),
             "ttl": self.ttl,
         }
@@ -226,7 +148,7 @@ class FileCacheManager(ICacheManager):
         try:
             # 计算文件缓存大小
             if self.cache_dir.exists():
-                cache_files = list(self.cache_dir.rglob("*.json"))
+                cache_files = list(self._entries())
                 stats["file_cache_count"] = len(cache_files)
                 stats["total_cache_size"] = sum(f.stat().st_size for f in cache_files)
                 stats["cache_dir_size"] = self._get_dir_size(self.cache_dir)
@@ -250,7 +172,8 @@ class FileCacheManager(ICacheManager):
         # 使用哈希值的前2位作为子目录,避免单个目录文件过多
         subdir = file_hash[:2]
         cache_subdir = self.cache_dir / subdir
-        cache_subdir.mkdir(exist_ok=True)
+        if self.cache_dir.is_symlink() or cache_subdir.is_symlink():
+            raise ValueError("缓存子目录不能是符号链接")
         return cache_subdir / f"{file_hash}.json"
 
     def _is_valid_file_hash(self, file_hash: str) -> bool:

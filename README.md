@@ -17,7 +17,11 @@ CodeSentinel scans your codebase for security vulnerabilities, hardcoded secrets
 - **Portfolio scanning** — Manifest-driven batch scanning across multiple projects
 - **Deterministic exit codes** — Machine-readable CI gate outcomes (`0`=pass, `10`=findings, `11`=policy breach, `12`=partial)
 
-## Quick Start
+## Run from source on macOS, Linux or Windows
+
+With Python 3.10+ in a virtual environment, run `python -m pip install .` followed by `codesentinel src --format html --output reports/audit.html`. The Python CLI runs locally by default. See the [Python CLI guide](docs/python-cli.md) for optional JS/TS dependencies, privacy settings and exit codes.
+
+## Quick Start with the Windows release (PowerShell 7+)
 
 ```powershell
 # Verify installation
@@ -117,7 +121,7 @@ Configuration follows strict precedence: **CLI args > Environment variables > Co
 # Analyzer modes
 -AnalyzerMode local-only    # No API key needed
 -AnalyzerMode ai-only       # Requires OPENAI_API_KEY
--AnalyzerMode hybrid        # Best of both (default)
+-AnalyzerMode hybrid        # Local first, AI fallback (default)
 
 # Fallback policies
 -FallbackPolicy fail-open   # Continue on analyzer failure
@@ -178,7 +182,7 @@ Machine-readable JSON schemas for all data contracts are in the `schemas/` direc
 ## System Requirements
 
 - Windows 10/11 (64-bit)
-- PowerShell 5.1+ (included with Windows)
+- PowerShell 7+ (pwsh on PATH)
 - Optional: Node.js + ESLint (for enhanced JavaScript analysis)
 - Optional: OpenAI API key (for AI-assisted analysis)
 

@@ -17,7 +17,7 @@
 ## System Requirements
 
 - Windows 10 or Windows 11 (64-bit)
-- PowerShell 5.1+ (included with Windows)
+- PowerShell 7+ (pwsh on PATH)
 - Optional: Node.js + ESLint (for enhanced JavaScript/TypeScript analysis)
 - Optional: OpenAI API key (for AI-assisted analysis mode)
 

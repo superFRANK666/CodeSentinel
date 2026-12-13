@@ -52,12 +52,15 @@ class LocalCodeAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
             DebugInfoLeakDetector(),
         ]
 
+    def cleanup(self) -> None:
+        self.executor.shutdown(wait=True, cancel_futures=True)
+
     async def analyze_file(self, file_path: Path, severity_filter: SeverityLevel = SeverityLevel.LOW) -> AnalysisResult:
         """分析单个文件"""
         try:
             # 读取文件内容
             content = self._read_file_safely(file_path)
-            if not content:
+            if content is None:
                 return self._create_error_result(file_path, "无法读取文件内容")
 
             return await self._analyze_content(content, file_path, severity_filter)

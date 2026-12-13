@@ -1,0 +1,108 @@
+"""Run the real entry point outside the checkout with isolated configuration."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+import pytest
+
+
+MAIN = Path(__file__).resolve().parents[2] / "main.py"
+
+
+def cli(root, *args, code=0):
+    env = os.environ.copy()
+    env.pop("OPENAI_API_KEY", None)
+    proc = subprocess.run([sys.executable, str(MAIN), *args], cwd=root, env=env,
+                          capture_output=True, encoding="utf-8", timeout=20)
+    assert proc.returncode == code, proc.stderr
+    return proc.stdout
+
+
+def test_overlap_exclusion_cache_identity_and_clear(tmp_path):
+    for name in ["b.py", "a.py", "skip/test.py"]:
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("print(1)")
+    args = [".", "a.py", "--exclude", "skip", "-f", "json", "--workers", "2", "--progress"]
+    first = json.loads(cli(tmp_path, *args))
+    assert first["summary"]["cache_hits"] == 0
+    assert first["scan_metadata"]["scan_duration"] > 0
+    assert [item["file_path"] for item in first["results"]] == ["a.py", "b.py"]
+    assert json.loads(cli(tmp_path, *args))["summary"]["cache_hits"] == 2
+    assert json.loads(cli(tmp_path, *args, "--severity", "high"))["summary"]["cache_hits"] == 0
+    assert json.loads(cli(tmp_path, *args, "--no-cache"))["summary"]["cache_hits"] == 0
+    cli(tmp_path, "--clear-cache")
+    assert json.loads(cli(tmp_path, *args))["summary"]["cache_hits"] == 0
+
+
+def test_partial_scan_preserves_files_and_fails(tmp_path):
+    (tmp_path / "empty.py").touch()
+    (tmp_path / "broken.py").write_text("def (")
+    report = json.loads(cli(tmp_path, ".", "-f", "json", code=1))
+    assert report["summary"]["failed_files"] == 1
+    assert [r["analysis_status"] for r in report["results"]] == ["error", "completed"]
+    assert len(list(tmp_path.rglob("*.json"))) == 1
+
+
+def test_reports_and_invalid_options(tmp_path):
+    path = tmp_path / "示例.py"
+    path.write_text("x = 1")
+    cli(tmp_path, ".", "--workers", "-1", code=2)
+    cli(tmp_path, ".", "--config", "missing.json", code=1)
+    cli(tmp_path, ".", "-o", path.name, code=1)
+    assert path.read_text() == "x = 1"
+    assert ET.fromstring(cli(tmp_path, ".", "-f", "xml")).tag == "SecurityAuditReport"
+    assert cli(tmp_path, ".", "-f", "markdown").startswith("# ")
+    cli(tmp_path, ".", "-f", "html", "-o", "out/report.html")
+    html = (tmp_path / "out/report.html").read_text(encoding="utf-8")
+    assert "示例.py" in html and 'id="filters"' in html
+    cli(tmp_path, ".", "-o", "out/report.txt")
+    assert "示例.py" in (tmp_path / "out/report.txt").read_text(encoding="utf-8")
+
+
+def test_config_and_no_key(tmp_path):
+    (tmp_path / "a.py").write_text("print(1)")
+    config = tmp_path / "custom.json"
+    config.write_text(json.dumps({"analyzer": {"cache_enabled": False, "severity_threshold": "high"}}))
+    report = json.loads(cli(tmp_path, ".", "--config", config.name, "-f", "json"))
+    assert report["summary"]["total_vulnerabilities"] == 0
+    assert not (tmp_path / ".codesentinel").exists()
+    cli(tmp_path, ".", "--analyzer", "ai", code=1)
+    config.write_text('{"analyzer":{"concurrent_limit":0}}')
+    cli(tmp_path, ".", "--config", config.name, code=1)
+
+
+def test_powershell_report_bridge(tmp_path):
+    import shlex
+    import shutil
+    if os.name == "nt" or not shutil.which("pwsh"):
+        pytest.skip("This source adapter uses a POSIX launcher and PowerShell 7")
+    wrapper = tmp_path / "codesentinel.ps1"
+    shutil.copy(MAIN.parent / wrapper.name, wrapper)
+    shutil.copy(MAIN.parent / "codesentinel.config.json", tmp_path)
+    adapter = tmp_path / "CodeSentinel.exe"
+    adapter.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(MAIN))} "$@"\n')
+    adapter.chmod(0o700)
+    source = tmp_path / "input"
+    source.mkdir()
+    (source / "a.py").write_text("print(1)")
+    env = os.environ.copy()
+    env.pop("OPENAI_API_KEY", None)
+    for fmt in ("json", "html", "markdown"):
+        output = tmp_path / f"report.{fmt}"
+        run = subprocess.run(["pwsh", "-NoProfile", "-File", wrapper, "scan", source,
+                              "-AnalyzerMode", "local-only", "-Format", fmt, "-Output", output],
+                             cwd=tmp_path, capture_output=True, env=env, timeout=30)
+        assert run.returncode == 10, (run.stdout, run.stderr)
+        text = output.read_text(encoding="utf-8-sig")
+        if fmt == "json":
+            findings = json.loads(text)["findings"]
+            assert len(findings) == 1 and findings[0]["location"]["file"] == "a.py"
+        elif fmt == "html":
+            assert text.count("<td>") == 4 and "<td>a.py:1</td>" in text
+        else:
+            assert "| low | a.py:1 |" in text

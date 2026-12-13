@@ -69,7 +69,7 @@ class TestMultiLanguageAnalyzer:
         mock_python_analyzer = Mock(spec=ICodeAnalyzer)
         analyzer = MultiLanguageAnalyzer(mock_python_analyzer)
 
-        expected_extensions = {".py", ".pyw", ".pyi", ".js", ".jsx", ".mjs", ".cjs"}
+        expected_extensions = {".py", ".pyw", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}
         assert set(analyzer.supported_extensions) == expected_extensions
 
     def test_is_supported_file(self):

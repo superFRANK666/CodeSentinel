@@ -35,6 +35,8 @@ class MultiLanguageAnalyzer(ICodeAnalyzer):
             ".jsx": self.javascript_analyzer,
             ".mjs": self.javascript_analyzer,
             ".cjs": self.javascript_analyzer,
+            ".ts": self.javascript_analyzer,
+            ".tsx": self.javascript_analyzer,
         }
 
         # 支持的文件扩展名
@@ -213,6 +215,8 @@ class MultiLanguageAnalyzer(ICodeAnalyzer):
             ".jsx": "JavaScript (React)",
             ".mjs": "JavaScript (ES Module)",
             ".cjs": "JavaScript (CommonJS)",
+            ".ts": "TypeScript",
+            ".tsx": "TypeScript (React)",
         }
         return language_map.get(extension, "Unknown")
 

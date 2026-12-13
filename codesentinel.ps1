@@ -830,13 +830,38 @@ function Sort-Findings([object[]]$findings) {
             @{ Expression = { [string](Read-Prop $_ "fingerprint") } })
 }
 
-function Parse-RawFindings([string]$JsonPath) {
-    $obj = Load-Json $JsonPath
-    if ($null -eq $obj) { return @() }
-    if ($obj -is [System.Collections.IEnumerable] -and -not ($obj -is [string])) { return @($obj) }
-    if ($obj.findings) { return @($obj.findings) }
-    if ($obj.issues) { return @($obj.issues) }
-    @()
+function Parse-RawFindings([string]$JsonPath, [string]$StageRoot = "") {
+    $obj = Get-Content -LiteralPath $JsonPath -Raw -Encoding utf8 | ConvertFrom-Json -Depth 100 -NoEnumerate
+    if ($null -eq $obj) { throw "Missing analyzer report" }
+    if ($obj -is [array]) { return $obj }
+    foreach ($name in @("findings", "issues")) {
+        if ($obj.PSObject.Properties[$name] -and $obj.$name -is [array]) { return $obj.$name }
+    }
+    if (-not $obj.PSObject.Properties["results"] -or $obj.results -isnot [array]) {
+        throw "Unrecognized analyzer report"
+    }
+    foreach ($fileResult in $obj.results) {
+        if ($fileResult.analysis_status -ne "completed" -or $fileResult.vulnerabilities -isnot [array]) {
+            throw "Incomplete file result in analyzer report"
+        }
+        $fileName = [string]$fileResult.file_path
+        if ($StageRoot -and [IO.Path]::IsPathRooted($fileName)) {
+            $fileName = RelPath $StageRoot $fileName
+        }
+        foreach ($item in $fileResult.vulnerabilities) {
+            @{
+                rule_id = $item.type
+                title = $item.description
+                severity = $item.severity
+                confidence = $item.confidence
+                file = $fileName
+                line = $item.line
+                cwe = Read-Prop $item "cwe_id"
+                owasp = Read-Prop $item "owasp_category"
+                remediation = Read-Prop $item "remediation"
+            }
+        }
+    }
 }
 
 function Feature-Enabled([hashtable]$cfg, [string]$name) {
@@ -2202,14 +2227,61 @@ function Build-Sarif($report) {
     }
 }
 
+function Format-ReadableReport($report, [string]$kind) {
+    $rows = [Collections.Generic.List[object]]::new()
+    $portfolio = Read-Prop $report "portfolio_summary"
+    if ($portfolio) {
+        $heading = "Portfolio · $($portfolio.decision) · $($portfolio.projects_total) projects"
+        $columns = @("Project", "Status", "Target", "Exit code")
+        foreach ($project in $report.projects) {
+            $rows.Add(@($project.project_id, $project.status, $project.target, (Read-Prop $project "exit_code")))
+        }
+    }
+    else {
+        $summary = $report.scan_summary
+        $heading = "Scan · $($summary.status) · $($summary.findings_total) findings · Policy breach: $($summary.policy.breach)"
+        $columns = @("Severity", "Location", "Finding", "Remediation")
+        foreach ($item in $report.findings) {
+            $rows.Add(@($item.severity, ("{0}:{1}" -f $item.location.file, $item.location.line), $item.title, $item.remediation))
+        }
+    }
+    $title = [Net.WebUtility]::HtmlEncode($heading)
+    if ($kind -eq "markdown") {
+        $lines = @("# CodeSentinel", "", $title, "", "| $($columns -join ' | ') |", "| --- | --- | --- | --- |")
+        $body = foreach ($row in $rows) {
+            $cells = foreach ($cell in $row) {
+                [Net.WebUtility]::HtmlEncode(([string]$cell -replace '[\r\n]+', ' ')).Replace('|', '&#124;').Replace('[', '&#91;')
+            }
+            "| $($cells -join ' | ') |"
+        }
+        return (($lines + @($body)) -join [Environment]::NewLine)
+    }
+    $body = foreach ($row in $rows) {
+        $cells = foreach ($cell in $row) { "<td>$([Net.WebUtility]::HtmlEncode([string]$cell))</td>" }
+        "<tr>$($cells -join '')</tr>"
+    }
+    $details = [Net.WebUtility]::HtmlEncode(($report | ConvertTo-Json -Depth 100))
+    return @"
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CodeSentinel</title><style>
+body{font:16px/1.55 system-ui;color:#162d46;margin:3vw auto;padding:1rem;max-width:72rem}
+h1{border-top:6px solid #086b67;padding-top:1rem}div{overflow:auto}
+table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:.8rem;overflow-wrap:anywhere;min-width:7rem}
+th{background:#16364b;color:white}tr:nth-child(even){background:#eef5f6}
+details{margin-top:2rem}summary{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style><h1>CodeSentinel</h1><p>$title</p><div><table><thead><tr><th>$($columns -join '</th><th>')</th></tr></thead>
+<tbody>$($body -join '')</tbody></table></div><details><summary>Full report (JSON)</summary><pre>$details</pre></details></html>
+"@
+}
+
 function Write-Report($report, [hashtable]$cfg) {
     if ($cfg.format -eq "console") { Write-Output ("Scan status: {0}" -f $report.scan_summary.status); Write-Output ("Findings total: {0}" -f $report.scan_summary.findings_total); Write-Output ("Policy breach: {0}" -f $report.scan_summary.policy.breach); return }
     $payload = switch ($cfg.format) {
         "json" { $report | ConvertTo-Json -Depth 100 }
         "sarif" { (Build-Sarif $report) | ConvertTo-Json -Depth 100 }
-        "markdown" { ($report | ConvertTo-Json -Depth 100) }
-        "html" { "<pre>$($report | ConvertTo-Json -Depth 100)</pre>" }
-        "xml" { "<codesentinel_report><![CDATA[$($report | ConvertTo-Json -Depth 100)]]></codesentinel_report>" }
+        "markdown" { Format-ReadableReport $report "markdown" }
+        "html" { Format-ReadableReport $report "html" }
+        "xml" { "<codesentinel_report><![CDATA[$(($report | ConvertTo-Json -Depth 100).Replace(']]>', ']]]]><![CDATA[>'))]]></codesentinel_report>" }
     }
     if ($cfg.output) { $dir = Split-Path -Parent $cfg.output; if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }; Set-Content -LiteralPath $cfg.output -Value $payload -Encoding UTF8 }
     if ($cfg.stdout -or -not $cfg.output) { Write-Output $payload }
@@ -2432,9 +2504,9 @@ function Write-PortfolioReport($report, [hashtable]$cfg) {
     }
     $payload = switch ($cfg.format) {
         "json" { $report | ConvertTo-Json -Depth 100 }
-        "markdown" { ($report | ConvertTo-Json -Depth 100) }
-        "html" { "<pre>$($report | ConvertTo-Json -Depth 100)</pre>" }
-        "xml" { "<codesentinel_portfolio_report><![CDATA[$($report | ConvertTo-Json -Depth 100)]]></codesentinel_portfolio_report>" }
+        "markdown" { Format-ReadableReport $report "markdown" }
+        "html" { Format-ReadableReport $report "html" }
+        "xml" { "<codesentinel_portfolio_report><![CDATA[$(($report | ConvertTo-Json -Depth 100).Replace(']]>', ']]]]><![CDATA[>'))]]></codesentinel_portfolio_report>" }
         default { $report | ConvertTo-Json -Depth 100 }
     }
     if ($cfg.output) { Ensure-ParentDirectory -filePath $cfg.output; Set-Content -LiteralPath $cfg.output -Value $payload -Encoding UTF8 }
@@ -3548,13 +3620,14 @@ function Scan([hashtable]$cfg) {
                 }
 
                 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("codesentinel-raw-{0}.json" -f [guid]::NewGuid().ToString("N"))
-                $args = @("$scanInput", "--analyzer", $a, "--format", "json", "--output", $tmp, "--severity", $cfg.min_severity)
+                $coreSeverity = if ($cfg.min_severity -eq "info") { "low" } else { $cfg.min_severity }
+                $args = @("$scanInput", "--analyzer", $a, "--format", "json", "--output", $tmp, "--severity", $coreSeverity)
                 if ($cfg.progress) { $args += "--progress" }
                 try {
                     $run = & $exe @args 2>&1
                     $code = $LASTEXITCODE
                     if ($code -eq 0) {
-                        $raw = Parse-RawFindings $tmp
+                        $raw = Parse-RawFindings $tmp $stagePath
                         $i = 1
                         $norm = @()
                         foreach ($rf in $raw) { $norm += (Normalize-Finding $rf $i ("primary:{0}" -f $a)); $i++ }

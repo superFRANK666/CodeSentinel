@@ -18,7 +18,6 @@ class JsonConfigManager(IConfigManager):
 
     def __init__(self, config_dir: str = "./config"):
         self.config_dir = Path(config_dir)
-        self.config_dir.mkdir(exist_ok=True)
         self.default_config_file = self.config_dir / "default.json"
         self.user_config_file = self.config_dir / "config.json"
         self._config_cache: Optional[Dict[str, Any]] = None
@@ -30,25 +29,17 @@ class JsonConfigManager(IConfigManager):
         else:
             config_file = self.user_config_file if self.user_config_file.exists() else self.default_config_file
 
-        try:
-            if config_file.exists():
-                with open(config_file, "r", encoding="utf-8") as f:
-                    file_config = json.load(f)
-            else:
-                file_config = self._get_default_config()
-                # 创建默认配置文件
-                await self.save_config(file_config, str(self.default_config_file))
-
-            # 合并环境变量配置
-            env_config = self._load_env_config()
-            merged_config = self._merge_configs(file_config, env_config)
-
-            self._config_cache = merged_config
-            return merged_config
-
-        except Exception:
-            # 如果配置文件加载失败,返回默认配置
-            return self._get_default_config()
+        if config_file.exists():
+            with config_file.open(encoding="utf-8-sig") as stream:
+                file_config = json.load(stream)
+        elif config_path:
+            raise FileNotFoundError(config_path)
+        else:
+            file_config = self._get_default_config()
+        if not isinstance(file_config, dict):
+            raise ValueError("配置文件必须是 JSON 对象")
+        self._config_cache = self._merge_configs(file_config, self._load_env_config())
+        return self._config_cache
 
     async def save_config(self, config: Dict[str, Any], config_path: str) -> None:
         """保存配置"""

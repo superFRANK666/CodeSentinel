@@ -22,6 +22,7 @@ from .interfaces import (
     IReportGenerator,
     ReportConfig,
     SecurityConfig,
+    SeverityLevel,
 )
 
 
@@ -69,46 +70,33 @@ class DependencyContainer:
 
         # 加载配置
         if config is None:
+            if not self.is_registered(IConfigManager):
+                from ..infrastructure.config_manager import JsonConfigManager
+                self.register(IConfigManager, JsonConfigManager())
             config_manager = self.resolve(IConfigManager)
             config_dict = await config_manager.load_config()
-            config = self._dict_to_config(config_dict)
+            config = self.config_from_dict(config_dict)
 
-        self._config = config
+        self._config = self.config_from_dict(config) if isinstance(config, dict) else config
 
         # 初始化各组件
         await self._initialize_components()
         self._initialized = True
 
-    def _dict_to_config(self, config_dict: Dict[str, Any]) -> AppConfig:
-        """将字典转换为配置对象"""
-        try:
-            analyzer_dict = config_dict.get("analyzer", {})
-            report_dict = config_dict.get("report", {})
-            security_dict = config_dict.get("security", {})
-
-            # 确保analyzer字典有所有必需的字段
-            analyzer_config = AnalyzerConfig(
-                severity_threshold=analyzer_dict.get("severity_threshold", "low"),
-                max_file_size=analyzer_dict.get("max_file_size", 1024),
-                concurrent_limit=analyzer_dict.get("concurrent_limit", 5),
-                cache_enabled=analyzer_dict.get("cache_enabled", True),
-                cache_ttl=analyzer_dict.get("cache_ttl", 3600),
-                ai_model=analyzer_dict.get("ai_model", "gpt-4o-mini"),
-                api_timeout=analyzer_dict.get("api_timeout", 60),
-                max_retries=analyzer_dict.get("max_retries", 3),
-            )
-
-            report_config = ReportConfig(**report_dict)
-            security_config = SecurityConfig(**security_dict)
-
-            return AppConfig(
-                analyzer=analyzer_config,
-                report=report_config,
-                security=security_config,
-            )
-        except Exception:
-            # 如果转换失败，返回默认配置
-            return AppConfig()
+    @staticmethod
+    def config_from_dict(config_dict: Dict[str, Any]) -> AppConfig:
+        analyzer = AnalyzerConfig(**config_dict.get("analyzer", {}))
+        if "max_file_size" in config_dict.get("analyzer", {}):
+            if type(analyzer.max_file_size) is not int:
+                raise ValueError("无效的配置项 analyzer.max_file_size")
+            analyzer.max_file_size *= 1024  # 配置文件使用 KB，内部使用字节
+        analyzer.severity_threshold = SeverityLevel(analyzer.severity_threshold)
+        for name in ("concurrent_limit", "api_timeout", "max_retries", "cache_ttl", "max_file_size"):
+            value = getattr(analyzer, name)
+            if type(value) is not int or value < (0 if name in ("max_retries", "cache_ttl") else 1):
+                raise ValueError(f"无效的配置项 analyzer.{name}")
+        return AppConfig(analyzer, ReportConfig(**config_dict.get("report", {})),
+                         SecurityConfig(**config_dict.get("security", {})))
 
     async def _initialize_components(self) -> None:
         """初始化各组件"""
@@ -118,34 +106,12 @@ class DependencyContainer:
 
             self.register(IConfigManager, JsonConfigManager())
 
-        # 缓存管理器
-        if not self.is_registered(ICacheManager) and self._config is not None:
-            # 检查配置类型并安全访问cache_enabled
-            cache_enabled = False
-            cache_ttl = 3600
+        config = self.get_config()
+        if config.analyzer.cache_enabled and not self.is_registered(ICacheManager):
+            from ..infrastructure.cache_manager import FileCacheManager
 
-            try:
-                if hasattr(self._config, 'analyzer') and hasattr(self._config.analyzer, 'cache_enabled'):
-                    cache_enabled = self._config.analyzer.cache_enabled
-                    cache_ttl = getattr(self._config.analyzer, 'cache_ttl', 3600)
-                elif isinstance(self._config, dict):
-                    analyzer_config = self._config.get('analyzer', {})
-                    cache_enabled = analyzer_config.get('cache_enabled', True)
-                    cache_ttl = analyzer_config.get('cache_ttl', 3600)
-                else:
-                    # 使用默认值
-                    cache_enabled = True
-                    cache_ttl = 3600
-            except Exception:
-                # 如果访问失败，使用默认值
-                cache_enabled = True
-                cache_ttl = 3600
-
-            if cache_enabled:
-                from ..infrastructure.cache_manager import FileCacheManager
-
-                cache_manager = FileCacheManager(ttl=cache_ttl)
-                self.register(ICacheManager, cache_manager)
+            cache = FileCacheManager(cache_dir=".codesentinel/python-cache", ttl=config.analyzer.cache_ttl)
+            self.register(ICacheManager, cache)
 
         # 进度报告器
         if not self.is_registered(IProgressReporter):
@@ -159,25 +125,10 @@ class DependencyContainer:
 
             self.register(IErrorHandler, FriendlyErrorHandler())
 
-        # 代码隐私管理器
-        if not self.is_registered(ICodePrivacyManager) and self._config is not None:
-            # 安全访问隐私检查配置
-            privacy_check_enabled = False
-            try:
-                if hasattr(self._config, 'security') and hasattr(self._config.security, 'enable_privacy_check'):
-                    privacy_check_enabled = self._config.security.enable_privacy_check
-                elif isinstance(self._config, dict):
-                    security_config = self._config.get('security', {})
-                    privacy_check_enabled = security_config.get('enable_privacy_check', True)
-                else:
-                    privacy_check_enabled = True
-            except Exception:
-                privacy_check_enabled = True
+        if config.security.enable_privacy_check and not self.is_registered(ICodePrivacyManager):
+            from ..infrastructure.privacy_manager import RegexPrivacyManager
 
-            if privacy_check_enabled:
-                from ..infrastructure.privacy_manager import RegexPrivacyManager
-
-                self.register(ICodePrivacyManager, RegexPrivacyManager())
+            self.register(ICodePrivacyManager, RegexPrivacyManager())
 
         # 认证管理器（可选）
         if not self.is_registered(IAuthenticationManager):
@@ -190,9 +141,10 @@ class DependencyContainer:
             from ..infrastructure.plugin_manager import DynamicPluginManager
 
             plugin_manager = DynamicPluginManager()
-            plugin_dir = Path("plugins")
-            if plugin_dir.exists():
-                plugin_manager.load_plugins(str(plugin_dir))
+            import os
+            plugin_dir = os.getenv("CODESENTINEL_PLUGIN_DIR")
+            if plugin_dir:
+                plugin_manager.load_plugins(str(Path(plugin_dir).expanduser().resolve()))
             self.register(IPluginManager, plugin_manager)
 
         # 分析器
@@ -209,56 +161,16 @@ class DependencyContainer:
         # 总是注册本地分析器
         from ..application.local_analyzer import LocalCodeAnalyzer
 
-        # 安全获取并发限制配置
-        concurrent_limit = 5  # 默认值
-        try:
-            if self._config is not None:
-                if hasattr(self._config, 'analyzer') and hasattr(self._config.analyzer, 'concurrent_limit'):
-                    concurrent_limit = self._config.analyzer.concurrent_limit
-                elif isinstance(self._config, dict):
-                    analyzer_config = self._config.get('analyzer', {})
-                    concurrent_limit = analyzer_config.get('concurrent_limit', 5)
-        except Exception:
-            concurrent_limit = 5
-        local_analyzer = LocalCodeAnalyzer(concurrent_limit=concurrent_limit)
+        options = self.get_config().analyzer
+        local_analyzer = LocalCodeAnalyzer(concurrent_limit=options.concurrent_limit)
         self.register(ICodeAnalyzer, local_analyzer, "local")
 
         if ai_enabled:
-            # 注册AI分析器
             from ..application.ai_analyzer import AICodeAnalyzer
 
-            # 安全获取AI分析器配置
-            ai_model = "gpt-4o-mini"
-            api_timeout = 60
-            max_retries = 3
-            base_url = None
-
-            try:
-                if self._config is not None:
-                    if hasattr(self._config, 'analyzer'):
-                        if hasattr(self._config.analyzer, 'ai_model'):
-                            ai_model = self._config.analyzer.ai_model
-                        if hasattr(self._config.analyzer, 'api_timeout'):
-                            api_timeout = self._config.analyzer.api_timeout
-                        if hasattr(self._config.analyzer, 'max_retries'):
-                            max_retries = self._config.analyzer.max_retries
-                        if hasattr(self._config.analyzer, 'base_url'):
-                            base_url = self._config.analyzer.base_url
-                    elif isinstance(self._config, dict):
-                        analyzer_config = self._config.get('analyzer', {})
-                        ai_model = analyzer_config.get('ai_model', 'gpt-4o-mini')
-                        api_timeout = analyzer_config.get('api_timeout', 60)
-                        max_retries = analyzer_config.get('max_retries', 3)
-                        base_url = analyzer_config.get('base_url')
-            except Exception:
-                # 使用默认值
-                pass
-
             ai_analyzer = AICodeAnalyzer(
-                model=ai_model,
-                timeout=api_timeout,
-                max_retries=max_retries,
-                base_url=base_url,
+                model=options.ai_model, timeout=options.api_timeout,
+                max_retries=options.max_retries, base_url=options.base_url,
             )
             self.register(ICodeAnalyzer, ai_analyzer, "ai")
 
@@ -273,11 +185,10 @@ class DependencyContainer:
             # 没有AI时，将混合分析器重定向到本地分析器
             self.register(ICodeAnalyzer, local_analyzer, "hybrid")
 
-        # 注册多语言分析器（基于混合分析器或本地分析器）
+        # 注册多语言分析器（默认仅在本地处理代码）
         from ..application.multi_language_analyzer import MultiLanguageAnalyzer
 
-        base_analyzer = self.resolve(ICodeAnalyzer, "hybrid")
-        multi_language_analyzer = MultiLanguageAnalyzer(base_analyzer)
+        multi_language_analyzer = MultiLanguageAnalyzer(local_analyzer)
         self.register(ICodeAnalyzer, multi_language_analyzer, "multi_language")
 
     def _can_use_ai_analyzer(self) -> bool:
@@ -319,7 +230,8 @@ class DependencyContainer:
 
     def cleanup(self) -> None:
         """清理资源"""
-        for component in self._components.values():
+        unique = {id(component): component for component in self._components.values()}
+        for component in unique.values():
             if hasattr(component, "cleanup"):
                 component.cleanup()
         self._components.clear()

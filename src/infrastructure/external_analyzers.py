@@ -8,7 +8,8 @@
 import json
 import logging
 import subprocess
-import tempfile
+import shutil
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -49,74 +50,25 @@ def run_eslint_analysis(file_path: Path) -> List[Vulnerability]:
         logger.warning(f"文件过大，跳过分析: {file_path} ({file_size} bytes)")
         raise ExternalAnalyzerError(f"文件过大: {file_path} ({file_size} bytes)")
 
-    temp_report_path = None
+    root = _eslint_root()
+    if root is None:
+        raise ExternalAnalyzerError("请配置 ESLint 安装目录")
+    runner = Path(__file__).with_name("eslint-runner.cjs")
     try:
-        # 创建临时报告文件
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as temp_file:
-            temp_report_path = temp_file.name
-
-        # 构建ESLint命令
-        eslint_cmd = [
-            "eslint",
-            "--format",
-            "json",
-            "--output-file",
-            temp_report_path,
-            "--no-eslintrc",  # 忽略用户配置，使用项目配置
-            "--config",
-            str(Path(__file__).parent.parent.parent / ".eslintrc.json"),
-            str(file_path),
-        ]
-
-        logger.debug(f"执行ESLint命令: {' '.join(eslint_cmd)}")
-
-        # 执行ESLint
-        result = subprocess.run(eslint_cmd, capture_output=True, text=True, timeout=300)  # 5分钟超时
-
-        # 检查执行结果
-        if result.returncode not in [0, 1]:  # ESLint返回0表示无问题，1表示发现问题
-            logger.error(f"ESLint执行失败: {result.stderr}")
-            raise ExternalAnalyzerError(f"ESLint执行失败: {result.stderr}")
-
-        # 读取JSON报告
-        vulnerabilities = []
-        if Path(temp_report_path).exists():
-            with open(temp_report_path, "r", encoding="utf-8") as f:
-                eslint_results = json.load(f)
-
-            # 转换ESLint结果为Vulnerability对象
-            vulnerabilities = _convert_eslint_results(eslint_results, file_path)
-        else:
-            logger.warning(f"ESLint报告文件不存在: {temp_report_path}")
-            vulnerabilities = []
-
-        logger.info(f"ESLint分析完成，发现 {len(vulnerabilities)} 个问题")
-        return vulnerabilities
-
-    except subprocess.TimeoutExpired:
-        logger.error(f"ESLint分析超时: {file_path}")
-        raise ExternalAnalyzerError("ESLint分析超时")
-
-    except FileNotFoundError:
-        logger.error("ESLint未安装或不可用")
-        raise ExternalAnalyzerError("ESLint未安装或不可用。请安装ESLint: npm install -g eslint eslint-plugin-security")
-
-    except json.JSONDecodeError as e:
-        logger.error(f"解析ESLint JSON报告失败: {e}")
-        raise ExternalAnalyzerError(f"解析ESLint报告失败: {e}")
-
-    except Exception as e:
-        logger.error(f"ESLint分析过程中发生错误: {e}")
-        raise ExternalAnalyzerError(f"ESLint分析失败: {e}")
-
-    finally:
-        # 确保清理临时文件
-        if temp_report_path and Path(temp_report_path).exists():
-            try:
-                Path(temp_report_path).unlink()
-                logger.debug(f"已清理临时文件: {temp_report_path}")
-            except Exception as e:
-                logger.warning(f"清理临时文件失败: {e}")
+        result = subprocess.run(
+            ["node", str(runner), str(root), "input" + file_path.suffix.lower()],
+            input=file_path.read_bytes(), capture_output=True, timeout=60, cwd=runner.parent,
+        )
+        if result.returncode:
+            raise ExternalAnalyzerError(result.stderr.decode("utf-8", errors="replace")[:1200])
+        report = json.loads(result.stdout)
+        if not isinstance(report, list) or not report or "messages" not in report[0]:
+            raise ExternalAnalyzerError("ESLint 报告不完整")
+        return _convert_eslint_results(report, file_path)
+    except subprocess.TimeoutExpired as exc:
+        raise ExternalAnalyzerError("ESLint 分析超时") from exc
+    except (OSError, ValueError) as exc:
+        raise ExternalAnalyzerError(f"ESLint 调用失败: {exc}") from exc
 
 
 def _convert_eslint_results(eslint_results: List[Dict], file_path: Path) -> List[Vulnerability]:
@@ -137,6 +89,8 @@ def _convert_eslint_results(eslint_results: List[Dict], file_path: Path) -> List
             continue
 
         for message in file_result.get("messages", []):
+            if message.get("fatal") or not message.get("ruleId"):
+                raise ExternalAnalyzerError(message.get("message", "ESLint 解析失败"))
             # 获取漏洞信息
             rule_id = message.get("ruleId", "unknown")
             severity = message.get("severity", 1)  # 1=warning, 2=error
@@ -285,92 +239,51 @@ def _extract_code_snippet(file_path: Path, line_number: int, context_lines: int 
         return f"无法提取代码片段: {str(e)}"
 
 
-def check_eslint_availability() -> bool:
-    """
-    检查ESLint是否可用
-
-    Returns:
-        bool: ESLint是否可用
-    """
-    try:
-        result = subprocess.run(["eslint", "--version"], capture_output=True, text=True, timeout=10)
-        return result.returncode == 0
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return False
+def _eslint_root() -> Optional[Path]:
+    configured = os.getenv("CODESENTINEL_ESLINT_DIR")
+    if configured:
+        return Path(configured).expanduser().resolve()
+    executable = shutil.which("eslint")
+    if not executable:
+        return None
+    path = Path(executable).resolve()
+    # npm creates .cmd launchers on Windows and symlinks on Unix.
+    if path.suffix.lower() == ".cmd":
+        return path.parent.parent if path.parent.name == ".bin" else path.parent
+    return path.parent.parent
 
 
 def get_eslint_version() -> Optional[str]:
-    """
-    获取ESLint版本信息
-
-    Returns:
-        Optional[str]: ESLint版本，如果不可用则返回None
-    """
-    try:
-        result = subprocess.run(["eslint", "--version"], capture_output=True, text=True, timeout=10)
-        if result.returncode == 0:
-            return result.stdout.strip()
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        pass
+    root = _eslint_root()
+    if root and shutil.which("node"):
+        for folder in (root / "node_modules" / "eslint", root):
+            try:
+                package = json.loads((folder / "package.json").read_text(encoding="utf-8"))
+                if package.get("name") == "eslint":
+                    return package["version"]
+            except (OSError, ValueError, KeyError):
+                continue
     return None
 
 
+def check_eslint_availability() -> bool:
+    return get_eslint_version() is not None
+
+
 def install_eslint_dependencies():
-    """
-    提供ESLint依赖安装指导
-    """
-    print("\n📦 ESLint依赖安装指导:")
-    print("=" * 50)
-    print("1. 确保已安装Node.js (https://nodejs.org/)")
-    print("   node --version  # 检查Node.js版本")
-    print("   npm --version   # 检查npm版本")
-    print("\n2. 全局安装ESLint:")
-    print("   npm install -g eslint")
-    print("\n3. 安装安全插件:")
-    print("   npm install -g eslint-plugin-security")
-    print("\n4. 验证安装:")
-    print("   eslint --version")
-    print("\n5. 测试配置:")
-    print("   eslint --init  # 可选：创建ESLint配置文件")
-    print("=" * 50)
+    print("请按 README 安装 Node.js 依赖并设置 CODESENTINEL_ESLINT_DIR")
 
 
 def validate_eslint_setup() -> Dict[str, Any]:
-    """
-    验证ESLint设置
-
-    Returns:
-        Dict[str, Any]: 验证结果
-    """
-    result = {
-        "eslint_available": False,
-        "version": None,
-        "security_plugin_available": False,
-        "config_available": False,
-        "recommendations": [],
+    version = get_eslint_version()
+    root = _eslint_root()
+    return {
+        "eslint_available": bool(version),
+        "version": version,
+        "security_plugin_available": bool(root and any(
+            (folder / "eslint-plugin-security").exists()
+            for folder in (root / "node_modules", root.parent)
+        )),
+        "config_available": Path(__file__).with_name("eslint-rules.json").is_file(),
+        "recommendations": [] if version else ["请按 README 配置 CODESENTINEL_ESLINT_DIR"],
     }
-
-    # 检查ESLint可用性
-    if check_eslint_availability():
-        result["eslint_available"] = True
-        result["version"] = get_eslint_version()
-        result["recommendations"].append("✅ ESLint已安装")
-    else:
-        result["recommendations"].append("❌ ESLint未安装")
-        result["recommendations"].append("请运行: npm install -g eslint")
-        return result
-
-    # 检查配置文件
-    config_paths = [Path(".eslintrc.json"), Path(".eslintrc.js"), Path(".eslintrc.yml"), Path(".eslintrc.yaml")]
-
-    for config_path in config_paths:
-        if config_path.exists():
-            result["config_available"] = True
-            result["recommendations"].append(f"✅ 找到ESLint配置: {config_path}")
-            break
-
-    if not result["config_available"]:
-        result["recommendations"].append("⚠️  未找到ESLint配置文件")
-        result["recommendations"].append("建议创建.eslintrc.json配置文件")
-
-    return result

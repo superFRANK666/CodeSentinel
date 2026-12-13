@@ -8,13 +8,14 @@
 import json
 import logging
 import os
-import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import openai
 from openai import AsyncOpenAI
 
+from ..infrastructure.privacy_manager import RegexPrivacyManager
+from ..core.analyzers.analysis_types import pre_analysis_info_to_dict
 from ..core.analyzers.base_analyzer import BaseCodeAnalyzer
 from ..core.interfaces import AnalysisResult, SeverityLevel, Vulnerability
 
@@ -28,6 +29,8 @@ class AICodeAnalyzer(BaseCodeAnalyzer):
         self, model: str = "gpt-4o-mini", timeout: int = 60, max_retries: int = 3, base_url: Optional[str] = None
     ):
         super().__init__()
+        self.privacy_mode = "basic"
+        self.privacy = RegexPrivacyManager()
         self.model = model
         self.timeout = timeout
         self.max_retries = max_retries
@@ -61,7 +64,8 @@ class AICodeAnalyzer(BaseCodeAnalyzer):
             if not content:
                 return self._create_error_result(file_path, "无法读取文件内容")
 
-            pre_analysis = self._pre_analyze_content(content)
+            content = self.privacy.sanitize_code(content, self.privacy_mode)
+            pre_analysis = pre_analysis_info_to_dict(self._pre_analyze_content(content))
 
             # AI深度分析
             ai_analysis = await self._ai_security_analysis(content, pre_analysis)
@@ -146,37 +150,25 @@ class AICodeAnalyzer(BaseCodeAnalyzer):
                     logger.error(f"AI响应不是有效的JSON对象，类型: {type(parsed_result)}")
                     return self._create_ai_error_result("AI响应格式不正确，期望JSON对象")
 
-                # 验证必需字段
-                required_fields = ["vulnerabilities", "security_score", "recommendations"]
-                missing_fields = [field for field in required_fields if field not in parsed_result]
-
-                if missing_fields:
-                    logger.error(f"AI响应缺少必需字段: {missing_fields}")
-                    # 尝试构建一个包含可用字段的有效响应
-                    safe_result = {
-                        "vulnerabilities": parsed_result.get("vulnerabilities", []),
-                        "security_score": parsed_result.get("security_score", -1),
-                        "recommendations": parsed_result.get("recommendations", ["AI响应格式不完整"]),
-                        "summary": parsed_result.get("summary", "AI分析结果"),
-                    }
-                    return safe_result
-
+                score = parsed_result.get("security_score")
+                items = parsed_result.get("vulnerabilities")
+                advice = parsed_result.get("recommendations")
+                if (type(score) is not int or not 0 <= score <= 100
+                        or not isinstance(items, list) or not all(isinstance(v, dict) for v in items)
+                        or not isinstance(advice, list) or not all(isinstance(a, str) for a in advice)):
+                    return self._create_ai_error_result("AI响应字段缺失或类型错误")
+                for item in items:
+                    confidence = item.get("confidence", 0.8)
+                    if (not isinstance(item.get("type"), str)
+                            or item.get("severity") not in ("low", "medium", "high", "critical")
+                            or type(item.get("line")) is not int
+                            or type(confidence) not in (int, float) or not 0 <= confidence <= 1
+                            or not all(isinstance(item.get(key, ""), str)
+                                       for key in ("description", "remediation", "code_snippet"))):
+                        return self._create_ai_error_result("AI响应中的问题字段无效")
                 return parsed_result
-
-            except json.JSONDecodeError as e:
-                logger.error(f"AI响应JSON解析失败: {e}, 原始响应: {cleaned_response[:200]}...")
-
-                # 尝试从响应中提取可能的JSON片段
-                json_match = re.search(r"\{.*\}", cleaned_response, re.DOTALL)
-                if json_match:
-                    try:
-                        partial_result = json.loads(json_match.group())
-                        logger.warning("从AI响应中提取到部分JSON数据")
-                        return partial_result
-                    except json.JSONDecodeError:
-                        pass
-
-                return self._create_ai_error_result(f"AI响应格式错误: {str(e)}")
+            except json.JSONDecodeError:
+                return self._create_ai_error_result("AI响应不是有效的JSON")
 
         except openai.RateLimitError:
             return self._create_ai_error_result("OpenAI API请求频率超限, 请稍后再试")
@@ -250,6 +242,9 @@ class AICodeAnalyzer(BaseCodeAnalyzer):
         """转换AI分析结果为标准格式"""
         vulnerabilities = []
 
+        if ai_result.get("security_score") == -1:
+            return self._create_error_result(file_path, ai_result["recommendations"][0])
+
         # 转换漏洞信息
         for vuln_data in ai_result.get("vulnerabilities", []):
             severity = self._parse_severity(vuln_data.get("severity", "low"))
@@ -273,8 +268,6 @@ class AICodeAnalyzer(BaseCodeAnalyzer):
 
         # 计算安全评分
         security_score = ai_result.get("security_score", 100)
-        if security_score == -1:  # AI分析失败的标志
-            security_score = 0
 
         # 生成推荐建议
         recommendations = ai_result.get("recommendations", [])

@@ -37,6 +37,7 @@ class HybridCodeAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
 
     async def analyze_file(self, file_path: Path, severity_filter: SeverityLevel = SeverityLevel.LOW) -> AnalysisResult:
         """混合分析单个文件"""
+        local_result = None
         try:
             logger.info(f"开始混合分析文件: {file_path}")
             start_time = asyncio.get_event_loop().time()
@@ -45,9 +46,13 @@ class HybridCodeAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
             local_result = await self.local_analyzer.analyze_file(file_path, severity_filter)
 
             # 根据本地分析结果决定是否需要AI深度分析
-            if self._should_use_ai_analysis(local_result):
+            if local_result.analysis_status == "completed" and self._should_use_ai_analysis(local_result):
                 logger.info(f"本地分析发现高风险问题，启动AI深度分析: {file_path}")
                 ai_result = await self.ai_analyzer.analyze_file(file_path, severity_filter)
+                if ai_result.analysis_status != "completed":
+                    local_result.recommendations.insert(0, "AI 分析未完成，仅保留本地结果")
+                    local_result.analysis_status = "partial"
+                    return local_result
                 final_result = self._merge_results(local_result, ai_result)
             else:
                 logger.info(f"本地分析未发现高风险问题，使用本地结果: {file_path}")
@@ -61,8 +66,11 @@ class HybridCodeAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
 
         except Exception as e:
             logger.error(f"混合分析文件失败 {file_path}: {e}.")
-            # 如果混合分析失败，回退到本地分析
-            return await self.local_analyzer.analyze_file(file_path, severity_filter)
+            if local_result is not None and local_result.analysis_status == "completed":
+                local_result.analysis_status = "partial"
+                local_result.recommendations.insert(0, "混合分析未完成，仅保留本地结果")
+                return local_result
+            return self._create_error_result(file_path, "混合分析失败")
 
     async def analyze_batch(
         self, file_paths: List[Path], severity_filter: SeverityLevel = SeverityLevel.LOW

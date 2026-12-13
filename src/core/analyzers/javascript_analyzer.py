@@ -17,8 +17,6 @@ from ...core.interfaces import (
     Vulnerability,
 )
 from ...infrastructure.external_analyzers import (
-    ExternalAnalyzerError,
-    check_eslint_availability,
     get_eslint_version,
     run_eslint_analysis,
 )
@@ -34,7 +32,8 @@ class JavaScriptAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
         super().__init__()
         self.name = "JavaScriptAnalyzer"
         self.version = "2.0.0"
-        self.supported_extensions = [".js", ".jsx", ".mjs", ".cjs"]
+        self.supported_extensions = [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"]
+        self._slots = asyncio.Semaphore(2)
         self.eslint_available = False
         self.eslint_version = None
 
@@ -43,18 +42,8 @@ class JavaScriptAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
 
     def _check_eslint_status(self):
         """检查ESLint状态"""
-        self.eslint_available = check_eslint_availability()
-        if self.eslint_available:
-            self.eslint_version = get_eslint_version()
-            logger.info(f"ESLint可用，版本: {self.eslint_version}")
-        else:
-            self.eslint_version = None
-            logger.warning("ESLint不可用，JavaScript分析功能将被禁用")
-            # 提供安装指导
-            from ...infrastructure.external_analyzers import install_eslint_dependencies
-
-            logger.warning("请安装ESLint以启用JavaScript分析功能:")
-            install_eslint_dependencies()
+        self.eslint_version = get_eslint_version()
+        self.eslint_available = bool(self.eslint_version)
 
     async def analyze_file(self, file_path: Path, severity_filter: SeverityLevel = SeverityLevel.LOW) -> AnalysisResult:
         """分析单个JavaScript文件"""
@@ -72,7 +61,7 @@ class JavaScriptAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
             # 检查ESLint可用性
             if not self.eslint_available:
                 return self._create_error_result(
-                    file_path, "ESLint不可用。请安装ESLint: npm install -g eslint eslint-plugin-security"
+                    file_path, "ESLint不可用。请按 README 配置 CODESENTINEL_ESLINT_DIR"
                 )
 
             # 检查文件是否存在
@@ -211,29 +200,8 @@ class JavaScriptAnalyzer(BaseCodeAnalyzer, ICodeAnalyzer):
 
     async def _run_eslint_analysis_async(self, file_path: Path) -> List[Vulnerability]:
         """异步运行ESLint分析"""
-        try:
-            # 在线程池中运行ESLint分析（避免阻塞事件循环）
-            loop = asyncio.get_event_loop()
-            vulnerabilities = await loop.run_in_executor(None, run_eslint_analysis, file_path)
-            return vulnerabilities
-
-        except ExternalAnalyzerError as e:
-            logger.error(f"ESLint分析失败: {e}")
-            # 创建一个描述性错误作为"漏洞"返回
-            error_vulnerability = Vulnerability(
-                type="eslint_error",
-                severity=SeverityLevel.MEDIUM,
-                line=1,
-                description=f"ESLint分析失败: {str(e)}",
-                remediation="请确保ESLint已正确安装并且配置文件有效",
-                code_snippet="",
-                confidence=1.0,
-            )
-            return [error_vulnerability]
-
-        except Exception as e:
-            logger.error(f"运行ESLint分析时发生异常: {e}")
-            return []
+        async with self._slots:
+            return await asyncio.to_thread(run_eslint_analysis, file_path)
 
     def _filter_vulnerabilities_by_severity(
         self, vulnerabilities: List[Vulnerability], severity_filter: SeverityLevel

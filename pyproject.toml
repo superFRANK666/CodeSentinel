@@ -67,6 +67,12 @@ Repository = "https://github.com/superFRANK666/CodeSentinel.git"
 "Bug Tracker" = "https://github.com/superFRANK666/CodeSentinel/issues"
 Changelog = "https://github.com/superFRANK666/CodeSentinel/blob/main/CHANGELOG.md"
 
+[tool.setuptools]
+py-modules = ["main"]
+
+[tool.setuptools.package-data]
+"src.infrastructure" = ["eslint-rules.json", "eslint-runner.cjs"]
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["src*"]

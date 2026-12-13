@@ -13,37 +13,26 @@ import os
 from pathlib import Path
 from typing import List, Optional, Dict, Any
 
-# 设置控制台编码
-import io
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
-sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
+import hashlib
+import time
+from contextlib import redirect_stdout
+from tempfile import NamedTemporaryFile
 
-# 导入核心模块
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'src'))
 from src.core.container import get_container, initialize_container, cleanup_container
 from src.core.interfaces import (
-    ICodeAnalyzer, IReportGenerator, IConfigManager, ICacheManager,
+    ICodeAnalyzer, IConfigManager, ICacheManager,
     IProgressReporter, IErrorHandler, SeverityLevel, AppConfig, AnalysisResult
 )
-from src.core.analyzers.base_analyzer import BaseCodeAnalyzer
 from src.infrastructure.progress_reporter import ProgressReporterFactory
-from src.infrastructure.error_handler import create_error_handler
 from src.application.report_generators import ReportGeneratorFactory
-from src.infrastructure.ui_manager import UIManager, show_startup_banner, show_loading, clear_terminal
-from src.infrastructure.ascii_art import CODESENTINEL_LOGO, SIMPLE_LOGO, STATUS_ICONS, create_gradient_text
-
-
-# 配置日志
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.StreamHandler(sys.stdout),
-        logging.FileHandler('security_audit.log', encoding='utf-8')
-    ]
-)
-
 logger = logging.getLogger(__name__)
+
+
+def positive_int(value: str) -> int:
+    number = int(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError("必须是正整数")
+    return number
 
 
 class SecurityAuditCLI:
@@ -70,7 +59,8 @@ class SecurityAuditCLI:
 
             # 获取组件实例
             self.config_manager = self.container.resolve(IConfigManager)
-            self.cache_manager = self.container.resolve(ICacheManager)
+            if self.container.is_registered(ICacheManager):
+                self.cache_manager = self.container.resolve(ICacheManager)
             self.error_handler = self.container.resolve(IErrorHandler)
 
             logger.info("✅ 应用程序初始化成功")
@@ -80,7 +70,8 @@ class SecurityAuditCLI:
             logger.error(f"❌ 应用程序初始化失败: {e}")
             if self.error_handler:
                 error_info = self.error_handler.handle_error(e, {"phase": "initialization"})
-                self._display_error_info(error_info)
+                with redirect_stdout(sys.stderr):
+                    self._display_error_info(error_info)
             return False
 
     async def _load_configuration(self, config_path: Optional[str] = None) -> None:
@@ -94,13 +85,12 @@ class SecurityAuditCLI:
 
             # 加载配置
             config_dict = await self.config_manager.load_config(config_path)
-            self.app_config = AppConfig(**config_dict)
+            self.app_config = self.container.config_from_dict(config_dict)
 
             logger.info(f"配置加载成功: {config_path or '默认配置'}")
 
         except Exception as e:
-            logger.warning(f"配置加载失败，使用默认配置: {e}")
-            self.app_config = AppConfig()
+            raise ValueError(f"配置加载失败: {e}") from e
 
     def _create_argument_parser(self) -> argparse.ArgumentParser:
         """创建参数解析器"""
@@ -112,7 +102,7 @@ class SecurityAuditCLI:
   %(prog)s script.py                          # 分析单个Python文件
   %(prog)s app.js                             # 分析单个JavaScript文件
   %(prog)s src/                              # 分析整个目录（支持多语言）
-  %(prog)s app.py --output report.md         # 导出Markdown报告
+  %(prog)s app.py --format markdown --output report.md         # 导出Markdown报告
   %(prog)s *.js --format json --output result.json  # 导出JSON报告
   %(prog)s code/ --config custom.json        # 使用自定义配置
   %(prog)s test.py --analyzer local          # 使用本地分析器
@@ -152,7 +142,7 @@ class SecurityAuditCLI:
         parser.add_argument(
             '--severity',
             choices=['low', 'medium', 'high', 'critical', 'all'],
-            default='all',
+            default=None,
             help='最低漏洞严重程度（默认：all）'
         )
 
@@ -165,8 +155,8 @@ class SecurityAuditCLI:
 
         parser.add_argument(
             '--max-file-size',
-            type=int,
-            default=1024,
+            type=positive_int,
+            default=None,
             help='最大文件大小限制（KB，默认：1024）'
         )
 
@@ -180,7 +170,7 @@ class SecurityAuditCLI:
         parser.add_argument(
             '--include',
             nargs='*',  # 允许零个或多个参数，零个时进入交互模式
-            default=['*.py', '*.js', '*.jsx', '*.mjs', '*.cjs'],
+            default=['*.py', '*.pyi', '*.pyw', '*.js', '*.jsx', '*.mjs', '*.cjs', '*.ts', '*.tsx'],
             help='包含的文件模式（如：*.py, *.js, *.jsx等）'
         )
 
@@ -200,7 +190,7 @@ class SecurityAuditCLI:
         # 并发选项
         parser.add_argument(
             '--workers',
-            type=int,
+            type=positive_int,
             default=None,
             help='并发工作线程数（默认：自动）'
         )
@@ -251,8 +241,14 @@ class SecurityAuditCLI:
                 await self._clear_cache()
                 return True
 
+            if args.analyzer in ("ai", "hybrid") and not self.container.is_registered(ICodeAnalyzer, "ai"):
+                if args.analyzer == "ai":
+                    logger.error("AI 分析需要 OPENAI_API_KEY")
+                    return False
+                logger.warning("未配置 OPENAI_API_KEY，降级为本地分析")
+                args.analyzer = "local"
             # 设置进度报告器
-            if args.progress:
+            if args.progress and not args.quiet:
                 self.progress_reporter = ProgressReporterFactory.create_reporter("tqdm")
             else:
                 self.progress_reporter = ProgressReporterFactory.create_reporter("silent")
@@ -271,9 +267,17 @@ class SecurityAuditCLI:
                 files, args, concurrent_limit
             )
 
+            if not self.app_config.report.include_code_snippets:
+                for result in results["file_results"]:
+                    for finding in result.vulnerabilities:
+                        finding.code_snippet = ""
             # 生成报告
             await self._generate_reports(results, args)
 
+            failed = results["scan_summary"]["failed_files"]
+            if failed:
+                logger.error("扫描不完整，%d 个文件未完成，请查看报告", failed)
+                return False
             logger.info("✅ 安全分析完成")
             return True
 
@@ -286,156 +290,114 @@ class SecurityAuditCLI:
                     "debug_mode": args.verbose
                 }
                 error_info = self.error_handler.handle_error(e, context)
-                self._display_error_info(error_info)
+                with redirect_stdout(sys.stderr):
+                    self._display_error_info(error_info)
             return False
 
     async def _collect_files(self, args: argparse.Namespace) -> List[Path]:
         """收集需要分析的文件"""
-        try:
-            if args.verbose:
-                logger.info("📁 正在收集代码文件...")
+        files = {}
+        excludes = list(self.app_config.security.blocked_patterns) + args.exclude
+        includes = args.include or ["*"]
+        limit = args.max_file_size * 1024 if args.max_file_size else self.app_config.analyzer.max_file_size
 
-            all_files = []
-            exclude_patterns = args.exclude or self.app_config.security.blocked_patterns
-            include_patterns = args.include
-            max_file_size = args.max_file_size * 1024  # 转换为字节
+        def excluded(path):
+            return any(self._match_pattern(path, pattern) for pattern in excludes)
 
-            for path_str in args.paths:
-                path = Path(path_str)
+        def add(path):
+            if path.is_symlink() or excluded(path) or not path.is_file():
+                return
+            if not any(self._match_pattern(path, pattern) for pattern in includes):
+                return
+            if path.stat().st_size > limit:
+                logger.warning("文件超过大小限制，跳过 %s", path)
+                return
+            files.setdefault(path.resolve(), path)
 
-                if not path.exists():
-                    logger.warning(f"⚠️  路径不存在: {path}")
-                    continue
+        def walk_error(error):
+            raise error
 
-                if path.is_file():
-                    # 单个文件
-                    if self._should_include_file(path, include_patterns, exclude_patterns, max_file_size):
-                        all_files.append(path)
-                elif path.is_dir():
-                    # 目录 - 递归查找
-                    for pattern in include_patterns:
-                        for file_path in path.rglob(pattern):
-                            if self._should_include_file(file_path, include_patterns, exclude_patterns, max_file_size):
-                                all_files.append(file_path)
+        for name in args.paths:
+            root = Path(name)
+            if not root.exists():
+                raise FileNotFoundError(f"路径不存在: {root}")
+            if root.is_file():
+                add(root)
+            elif not root.is_symlink() and not excluded(root):
+                for directory, dirs, names in os.walk(root, onerror=walk_error):
+                    parent = Path(directory)
+                    dirs[:] = [d for d in dirs if d not in {".git", ".venv", "node_modules"}
+                               and not excluded(parent / d)]
+                    for filename in names:
+                        add(parent / filename)
+        return sorted(files.values(), key=lambda path: path.as_posix())
 
-            if args.verbose:
-                logger.info(f"📊 找到 {len(all_files)} 个代码文件")
-
-            return all_files
-
-        except Exception as e:
-            logger.error(f"文件收集失败: {e}")
-            raise
-
-    def _should_include_file(self, file_path: Path, include_patterns: List[str],
-                           exclude_patterns: List[str], max_size: int) -> bool:
-        """判断是否应该包含该文件"""
-        try:
-            # 检查文件大小
-            if file_path.stat().st_size > max_size:
-                logger.debug(f"文件过大，已跳过: {file_path}")
-                return False
-
-            # 检查排除模式
-            file_str = str(file_path)
-            for pattern in exclude_patterns:
-                if self._match_pattern(file_str, pattern):
-                    return False
-
-            # 检查包含模式
-            for pattern in include_patterns:
-                if self._match_pattern(file_str, pattern):
-                    return True
-
-            return False
-
-        except Exception:
-            return False
-
-    def _match_pattern(self, text: str, pattern: str) -> bool:
-        """简单的模式匹配（支持*和?通配符）"""
+    @staticmethod
+    def _match_pattern(path: Path, pattern: str) -> bool:
         import fnmatch
-        return fnmatch.fnmatch(text.lower(), pattern.lower())
+        pattern = pattern.replace("\\", "/").rstrip("/").lower()
+        text = path.as_posix() if "/" in pattern else path.name
+        return fnmatch.fnmatchcase(text.lower(), pattern)
 
     async def _analyze_files(self, files: List[Path], args: argparse.Namespace,
-                           concurrent_limit: int) -> Dict[str, Any]:
-        """分析文件"""
-        try:
-            # 获取分析器
-            analyzer = self.container.resolve(ICodeAnalyzer, args.analyzer)
-            severity_filter = self._parse_severity_level(args.severity)
+                             concurrent_limit: int) -> Dict[str, Any]:
+        """固定数量的协程共享迭代器，按输入顺序保存结果。"""
+        started = time.perf_counter()
+        engine = "multi_language" if args.analyzer == "local" else args.analyzer
+        analyzer = self.container.resolve(ICodeAnalyzer, engine)
+        severity = (self._parse_severity_level(args.severity) if args.severity
+                    else self.app_config.analyzer.severity_threshold)
+        if args.analyzer in ("ai", "hybrid") and self.container.is_registered(ICodeAnalyzer, "ai"):
+            self.container.resolve(ICodeAnalyzer, "ai").privacy_mode = args.privacy_mode
+        cache = None if args.no_cache else self.cache_manager
+        results = [None] * len(files)
+        pending = iter(enumerate(files))
+        hits = 0
+        if self.progress_reporter:
+            self.progress_reporter.start_progress(len(files), "代码安全分析")
 
-            # 开始进度报告
-            if self.progress_reporter:
-                self.progress_reporter.start_progress(len(files), "代码安全分析")
-
-            # 增量分析 - 检查缓存
-            if self.cache_manager and not args.no_cache:
-                files_to_analyze = await self._filter_cached_files(files)
-            else:
-                files_to_analyze = files
-
-            if len(files_to_analyze) < len(files):
-                logger.info(f"跳过 {len(files) - len(files_to_analyze)} 个已缓存文件")
-
-            # 并发分析
-            semaphore = asyncio.Semaphore(concurrent_limit)
-
-            async def analyze_with_progress(file_path: Path) -> Dict[str, Any]:
-                async with semaphore:
-                    result = await analyzer.analyze_file(file_path, severity_filter)
-
-                    # 缓存结果
-                    if self.cache_manager and not args.no_cache:
-                        file_hash = self._calculate_file_hash(file_path)
-                        self.cache_manager.cache_result(file_hash, result)
-
-                    # 更新进度
+        async def worker():
+            nonlocal hits
+            for index, path in pending:
+                try:
+                    # 只复用本地 Python 结果，避免外部服务或工具版本变化造成误命中。
+                    key = None
+                    if cache and args.analyzer in ("local", "multi_language") and path.suffix.lower() in (
+                        ".py", ".pyi", ".pyw"
+                    ):
+                        key = await asyncio.to_thread(self._cache_key, path, args.analyzer, severity)
+                        cached = await asyncio.to_thread(cache.get_cached_result, key)
+                        if cached and cached.analysis_status == "completed" and cached.file_path == str(path):
+                            results[index] = cached
+                            hits += 1
+                            continue
+                    result = await analyzer.analyze_file(path, severity)
+                    results[index] = result
+                    if key and result.analysis_status == "completed":
+                        await asyncio.to_thread(cache.cache_result, key, result)
+                except Exception as exc:
+                    logger.error("文件分析失败 %s: %s", path, exc)
+                    results[index] = AnalysisResult(str(path), 0, "error", [], 0, [str(exc)], 0)
+                finally:
                     if self.progress_reporter:
-                        self.progress_reporter.increment(1, f"分析完成: {file_path.name}")
+                        self.progress_reporter.increment(1, path.name)
 
-                    return result
-
-            # 分析所有文件
-            if files_to_analyze:
-                tasks = [analyze_with_progress(fp) for fp in files_to_analyze]
-                analysis_results = await asyncio.gather(*tasks, return_exceptions=True)
-            else:
-                analysis_results = []
-
-            # 获取缓存的结果
-            cached_results = []
-            if self.cache_manager and not args.no_cache:
-                for file_path in files:
-                    if file_path not in files_to_analyze:
-                        file_hash = self._calculate_file_hash(file_path)
-                        cached_result = self.cache_manager.get_cached_result(file_hash)
-                        if cached_result:
-                            cached_results.append(cached_result)
-                            if self.progress_reporter:
-                                self.progress_reporter.increment(1, f"使用缓存: {file_path.name}")
-
-            # 合并结果
-            all_results = []
-            for result in analysis_results:
-                if isinstance(result, Exception):
-                    # 处理分析异常
-                    logger.warning(f"文件分析异常: {result}")
-                    continue
-                all_results.append(result)
-
-            all_results.extend(cached_results)
-
-            # 完成进度
+        try:
+            await asyncio.gather(*(worker() for _ in range(min(concurrent_limit, len(files)))))
+        finally:
             if self.progress_reporter:
                 self.progress_reporter.finish_progress()
+        report = self._build_analysis_results(results, files, args)
+        report["scan_summary"].update(scan_time=round(time.perf_counter() - started, 6), cache_hits=hits)
+        return report
 
-            # 构建最终结果
-            return self._build_analysis_results(all_results, files, args)
-
-        except Exception as e:
-            logger.error(f"文件分析失败: {e}")
-            raise
+    @staticmethod
+    def _cache_key(path, engine, severity):
+        digest = hashlib.sha256(repr(("local-v2", path.resolve(), engine, severity.value)).encode())
+        with path.open("rb") as source:
+            while chunk := source.read(65536):
+                digest.update(chunk)
+        return digest.hexdigest()
 
     def _parse_severity_level(self, severity_str: str) -> SeverityLevel:
         """解析严重度级别"""
@@ -447,29 +409,6 @@ class SecurityAuditCLI:
             'all': SeverityLevel.LOW
         }
         return severity_map.get(severity_str, SeverityLevel.LOW)
-
-    async def _filter_cached_files(self, files: List[Path]) -> List[Path]:
-        """过滤已缓存的文件"""
-        files_to_analyze = []
-
-        for file_path in files:
-            file_hash = self._calculate_file_hash(file_path)
-            if not self.cache_manager.is_cache_valid(file_path, file_hash):
-                files_to_analyze.append(file_path)
-
-        return files_to_analyze
-
-    def _calculate_file_hash(self, file_path: Path) -> str:
-        """计算文件哈希值 - 使用SHA-256算法"""
-        import hashlib
-        try:
-            with open(file_path, 'rb') as f:
-                file_hash = hashlib.sha256()  # 从MD5升级为SHA-256
-                while chunk := f.read(8192):
-                    file_hash.update(chunk)
-                return file_hash.hexdigest()
-        except Exception:
-            return ""
 
     def _build_analysis_results(self, results: List[AnalysisResult],
                               files: List[Path], args: argparse.Namespace) -> Dict[str, Any]:
@@ -488,7 +427,7 @@ class SecurityAuditCLI:
         return {
             'scan_summary': {
                 'total_files': len(files),
-                'scan_time': 0,  # 将在外层计算
+                'failed_files': sum(r.analysis_status != 'completed' for r in results),
                 'total_vulnerabilities': total_vulnerabilities,
                 'severity_counts': severity_counts,
                 'files_with_issues': files_with_issues,
@@ -499,49 +438,33 @@ class SecurityAuditCLI:
 
     async def _generate_reports(self, results: Dict[str, Any], args: argparse.Namespace) -> None:
         """生成报告"""
+        generator = ReportGeneratorFactory.create_report_generator(args.format)
+        if not args.output:
+            generator.generate_report(results)
+            return
+        target = Path(args.output)
+        if any(target.resolve() == Path(item.file_path).resolve() for item in results["file_results"]):
+            raise ValueError("报告不能覆盖输入文件")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=target.parent, delete=False) as temp:
+            temporary = Path(temp.name)
         try:
-            logger.debug(f"开始生成报告 - 格式: {args.format}, 输出: {args.output}")
-            logger.debug(f"分析结果: {results}")
-
-            # 获取报告生成器
-            report_generator = ReportGeneratorFactory.create_report_generator(args.format)
-            logger.debug(f"报告生成器创建成功: {type(report_generator)}")
-
-            if args.output:
-                # 生成文件报告
-                logger.debug(f"生成文件报告到: {args.output}")
-                report_generator.generate_report(results, args.output)
-                logger.info(f"✅ 报告已生成: {args.output}")
-                logger.debug(f"文件报告生成完成")
+            if args.format == "console":
+                with temporary.open("w", encoding="utf-8") as stream, redirect_stdout(stream):
+                    generator.generate_report(results)
             else:
-                # 控制台输出
-                logger.debug("生成控制台报告")
-                if args.format == 'console':
-                    logger.debug("调用 generate_report")
-                    report_generator.generate_report(results)
-                    logger.debug("控制台报告生成完成")
-                else:
-                    # 对于非控制台格式，默认输出到标准输出
-                    print(f"# 安全审计报告 ({args.format}格式)")
-                    print(f"生成时间: {results.get('scan_summary', {}).get('scan_time', 0)}秒")
-                    print(f"发现漏洞: {results.get('scan_summary', {}).get('total_vulnerabilities', 0)}个")
-
-        except Exception as e:
-            logger.error(f"报告生成失败: {e}")
-            raise
+                generator.generate_report(results, str(temporary))
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
+        logger.info("报告已保存到 %s", target)
 
     async def _clear_cache(self) -> None:
-        """清除缓存"""
-        try:
-            if self.cache_manager:
-                logger.info("🗑️  正在清除缓存...")
-                self.cache_manager.clear_cache()
-                cleaned_count = self.cache_manager.cleanup_expired_cache()
-                logger.info(f"✅ 缓存清除完成，清理了 {cleaned_count} 个过期文件")
-            else:
-                logger.warning("缓存管理器未初始化")
-        except Exception as e:
-            logger.error(f"清除缓存失败: {e}")
+        if self.cache_manager:
+            self.cache_manager.clear_cache()
+            logger.info("缓存清除完成")
+        else:
+            logger.warning("缓存未启用")
 
     def _display_error_info(self, error_info: Dict[str, Any]) -> None:
         """显示错误信息"""
@@ -562,15 +485,8 @@ class SecurityAuditCLI:
     async def show_interactive_mode(self) -> bool:
         """显示交互式界面"""
         try:
-            clear_terminal()
-
-            # 显示欢迎界面
-            print("╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═╔═")
-            print("║                 🛡️  CodeSentinel AI 代码安全审计工具  🛡️                 ║")
-            print("║                      交互式使用模式 v2.0.0                         ║")
-            print("╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═╚═")
-            print()
-
+            print("\nCodeSentinel 2.0.0 · 代码安全审计")
+            print("默认在本地分析，选择 AI 或混合模式可能会发送代码。")
             while True:
                 print("\n" + "="*60)
                 print("🎯 CodeSentinel 操作菜单")
@@ -642,15 +558,15 @@ class SecurityAuditCLI:
 
                 # 分析选项
                 print(f"\n🎯 分析选项 - 路径: {path_input}")
-                print("1. 快速分析 (本地分析器)")
+                print("1. 快速分析 (多语言，本地运行)")
                 print("2. AI 深度分析 (需要 API 密钥)")
-                print("3. 混合分析 (推荐)")
+                print("3. 混合分析 (可能向 AI 发送代码)")
                 print("4. 自定义分析")
                 print("0. 返回")
 
                 analysis_choice = input("选择分析方式 (0-4): ").strip()
 
-                if analysis_choice == "0":
+                if analysis_choice not in {"1", "2", "3", "4"}:
                     continue
 
                 # 设置分析参数
@@ -675,29 +591,11 @@ class SecurityAuditCLI:
     def _create_analysis_args(self, path: str, analysis_choice: str):
         """创建分析参数"""
         try:
-            from argparse import Namespace
-            import sys
-
-            # 基础参数
-            args = Namespace()
-            args.paths = [path]
-            args.config = None
-            args.output = None
-            args.format = "console"
-            args.severity = "all"
-            args.max_file_size = 1024
-            args.exclude = []
-            args.include = []
-            args.no_cache = False
-            args.clear_cache = False
-            args.workers = None
-            args.verbose = True
-            args.quiet = False
-            args.privacy_mode = "basic"
+            args = self._create_argument_parser().parse_args(["--", path])
 
             # 根据选择设置分析器
             if analysis_choice == "1":
-                args.analyzer = "local"
+                args.analyzer = "multi_language"
                 args.progress = True
             elif analysis_choice == "2":
                 args.analyzer = "ai"
@@ -770,67 +668,20 @@ class SecurityAuditCLI:
         """显示配置菜单"""
         print("\n⚙️ 配置设置")
         print("-" * 30)
-        print("当前配置文件: .env")
-        print()
-        print("配置项说明:")
-        print("1. OPENAI_API_KEY - OpenAI API密钥 (AI分析需要)")
-        print("2. ANALYZER_TYPE - 默认分析器类型")
-        print("3. CACHE_ENABLED - 是否启用缓存")
-        print("4. LOG_LEVEL - 日志级别")
-        print()
-
-        if input("是否查看当前配置文件内容? (y/n): ").strip().lower() == 'y':
-            try:
-                if os.path.exists(".env"):
-                    with open(".env", "r", encoding="utf-8") as f:
-                        content = f.read()
-                    print("\n📄 .env 文件内容:")
-                    print("-" * 30)
-                    print(content)
-                    print("-" * 30)
-                else:
-                    print("❌ 配置文件 .env 不存在")
-            except Exception as e:
-                print(f"❌ 读取配置文件失败: {e}")
-
+        print("使用 --config 指定 JSON 配置，默认读取 config/config.json 或 config/default.json。")
+        print("analyzer.concurrent_limit 控制并发数，analyzer.cache_enabled 控制缓存。")
+        print("通过环境变量或 .env 设置 OPENAI_API_KEY、OPENAI_MODEL、REQUEST_TIMEOUT 和 MAX_RETRIES。")
         input("\n按回车键返回主菜单...")
 
     async def _show_config_status(self):
-        """显示配置状态"""
-        print("\n📊 配置状态")
-        print("-" * 25)
-
-        try:
-            # 检查配置文件
-            config_exists = os.path.exists(".env")
-            print(f"配置文件 (.env): {'✅ 存在' if config_exists else '❌ 不存在'}")
-
-            if config_exists:
-                from dotenv import load_dotenv
-                load_dotenv()
-
-                # 检查API密钥
-                api_key = os.getenv("OPENAI_API_KEY")
-                if api_key:
-                    masked_key = api_key[:8] + "*" * (len(api_key) - 12) + api_key[-4:] if len(api_key) > 12 else "****"
-                    print(f"OpenAI API密钥: ✅ 已配置 ({masked_key})")
-                else:
-                    print("OpenAI API密钥: ⚠️  未配置 (AI分析功能不可用)")
-
-                # 检查其他配置
-                analyzer_type = os.getenv("ANALYZER_TYPE", "local")
-                print(f"默认分析器: {analyzer_type}")
-
-                cache_enabled = os.getenv("CACHE_ENABLED", "true").lower() == "true"
-                print(f"缓存功能: {'✅ 启用' if cache_enabled else '❌ 禁用'}")
-
-            print(f"\n程序版本: v2.0.0")
-            print(f"Python版本: {sys.version.split()[0]}")
-            print(f"工作目录: {os.getcwd()}")
-
-        except Exception as e:
-            print(f"❌ 获取配置状态失败: {e}")
-
+        """只显示状态，避免把环境变量中的凭据输出到终端。"""
+        print("\n配置状态")
+        print("OpenAI API 密钥", "已配置" if os.getenv("OPENAI_API_KEY") else "未配置")
+        print("默认分析器  multi_language（本地）")
+        print("缓存", "已启用" if self.cache_manager else "未启用")
+        print("并发上限", self.app_config.analyzer.concurrent_limit)
+        print("Python", sys.version.split()[0])
+        print("工作目录", os.getcwd())
         input("\n按回车键返回主菜单...")
 
     async def _show_examples(self):
@@ -845,7 +696,7 @@ class SecurityAuditCLI:
   CodeSentinel.exe . --analyzer local             # 使用本地分析器
 
 🔸 生成报告:
-  CodeSentinel.exe . --output report.html        # 生成HTML报告
+  CodeSentinel.exe . --format html --output report.html        # 生成HTML报告
   CodeSentinel.exe . --format json --output result.json  # JSON报告
   CodeSentinel.exe . --format xml --output security.xml      # XML报告
 
@@ -856,7 +707,7 @@ class SecurityAuditCLI:
 
 🔸 JavaScript分析:
   CodeSentinel.exe app.js --format console       # 分析JS文件
-  CodeSentinel.jsx --analyzer local              # 分析React组件
+  CodeSentinel.exe app.jsx              # 分析React组件
 
 🔸 隐私模式:
   CodeSentinel.exe . --privacy-mode full         # 最高隐私保护
@@ -870,78 +721,50 @@ class SecurityAuditCLI:
         """清理资源"""
         try:
             logger.info("正在清理资源...")
+            if self.container.is_registered(ICodeAnalyzer, "ai"):
+                client = self.container.resolve(ICodeAnalyzer, "ai").client
+                if client:
+                    await client.close()
             cleanup_container()
             logger.info("✅ 资源清理完成")
         except Exception as e:
             logger.error(f"资源清理失败: {e}")
 
 
-async def main():
-    """主函数"""
-    # 显示启动界面
-    ui_manager = UIManager()
-
-    # 清屏并显示启动界面
-    clear_terminal()
-    ui_manager.show_startup_screen("2.0.0")
-
-    # 显示Logo动画
-    ui_manager.show_logo_animation()
-
-    # 显示加载动画
-    ui_manager.show_loading_animation("Initializing Security Engine", 2.0)
-
+async def run_cli() -> int:
     cli = SecurityAuditCLI()
-
+    parser = cli._create_argument_parser()
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.ERROR if args.quiet else logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(levelname)s %(message)s", stream=sys.stderr)
+    interactive = not args.paths and not args.clear_cache
+    if interactive and not sys.stdin.isatty():
+        parser.error("请指定文件或目录")
     try:
-        # 解析参数
-        parser = cli._create_argument_parser()
-        args = parser.parse_args()
-
-        # 如果没有指定任何路径参数，显示交互式界面
-        if not args.paths:
-            ui_manager.show_loading_animation("Loading Configuration", 1.0)
-            if not await cli.initialize(args.config):
-                sys.exit(1)
-
-            # 显示交互式界面
-            success = await cli.show_interactive_mode()
-            sys.exit(0 if success else 1)
-
-        # 处理静默模式
-        if args.quiet:
-            logging.getLogger().setLevel(logging.ERROR)
-        elif args.verbose:
-            logging.getLogger().setLevel(logging.DEBUG)
-
-        # 初始化
-        ui_manager.show_loading_animation("Loading Configuration", 1.0)
         if not await cli.initialize(args.config):
-            sys.exit(1)
-
-        # 运行分析
-        ui_manager.show_loading_animation("Starting Security Analysis", 1.0)
-        success = await cli.run_analysis(args)
-
-        # 退出
-        sys.exit(0 if success else 1)
-
-    except KeyboardInterrupt:
-        print("\n⚠️  用户中断操作")
-        sys.exit(1)
-
-    except Exception as e:
-        logger.error(f"程序执行错误: {e}")
-        sys.exit(1)
-
+            return 1
+        if interactive:
+            return 0 if await cli.show_interactive_mode() else 1
+        return 0 if await cli.run_analysis(args) else 1
     finally:
         await cli.cleanup()
 
 
-if __name__ == '__main__':
-    # 加载环境变量
-    from dotenv import load_dotenv
-    load_dotenv()
+def main() -> int:
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        pass
+    else:
+        load_dotenv(Path.cwd() / ".env")
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    try:
+        return asyncio.run(run_cli())
+    except KeyboardInterrupt:
+        return 130
 
-    # 运行主程序
-    asyncio.run(main())
+
+if __name__ == "__main__":
+    sys.exit(main())

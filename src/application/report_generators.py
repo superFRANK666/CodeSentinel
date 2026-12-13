@@ -6,6 +6,7 @@
 """
 
 import json
+from html import escape
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -75,6 +76,11 @@ class BaseReportGenerator(IReportGenerator):
             "top_vulnerability_types": self._get_top_vulnerability_types(file_results),
             "files_with_issues": summary.get("files_with_issues", 0),
         }
+
+        stats["failed_files"] = summary.get("failed_files", 0)
+        stats["cache_hits"] = summary.get("cache_hits", 0)
+        if stats["failed_files"]:
+            stats["risk_assessment"] = "扫描不完整"
 
         # 计算各严重度的百分比
         if total_vulnerabilities > 0:
@@ -185,7 +191,7 @@ class ConsoleReportGenerator(BaseReportGenerator):
         print(f"\n📄 文件 {index}: {file_path}")
         print("-" * 50)
 
-        if status == "error":
+        if status != "completed" and not vulnerabilities:
             error_msg = (
                 file_result.recommendations[0]
                 if file_result.recommendations
@@ -278,7 +284,9 @@ class ConsoleReportGenerator(BaseReportGenerator):
 
         # 总体评估
         print("\n🎯 整体评估:")
-        if total_vulnerabilities == 0:
+        if stats["failed_files"]:
+            print(f"   ⚠️ {stats['failed_files']} 个文件未完成分析，请检查错误后重试")
+        elif total_vulnerabilities == 0:
             print("   ✅ 代码安全性良好，未发现明显漏洞")
         elif stats["risk_assessment"] == "极高风险":
             print("   🚨 发现严重安全问题，需要立即处理")
@@ -337,6 +345,8 @@ class MarkdownReportGenerator(BaseReportGenerator):
 | 指标 | 数值 |
 |------|------|
 | 扫描文件数 | {stats['total_files']} |
+| 未完成文件数 | {stats['failed_files']} |
+| 缓存命中 | {stats['cache_hits']} |
 | 扫描时间 | {stats['scan_time']}秒 |
 | 发现漏洞数 | {stats['total_vulnerabilities']} |
 | 风险等级 | {stats['risk_assessment']} |
@@ -395,7 +405,7 @@ class MarkdownReportGenerator(BaseReportGenerator):
 
         section = f"""### 📄 文件 {index}: `{file_path}`\n\n"""
 
-        if status == "error":
+        if status != "completed" and not vulnerabilities:
             error_msg = (
                 file_result.recommendations[0]
                 if file_result.recommendations
@@ -584,6 +594,8 @@ class JsonReportGenerator(BaseReportGenerator):
             },
             "summary": {
                 "total_files": stats["total_files"],
+                "failed_files": stats["failed_files"],
+                "cache_hits": stats["cache_hits"],
                 "total_vulnerabilities": stats["total_vulnerabilities"],
                 "files_with_issues": stats["files_with_issues"],
                 "risk_assessment": stats["risk_assessment"],
@@ -591,7 +603,7 @@ class JsonReportGenerator(BaseReportGenerator):
                 "top_vulnerability_types": stats["top_vulnerability_types"],
             },
             "results": [
-                self._standardize_file_result(result) for result in file_results
+                self._standardize_file_result(result, results.get("scan_summary", {}).get("analysis_engine", "hybrid")) for result in file_results
             ],
             "recommendations": self._extract_all_recommendations(results),
             "statistics": {
@@ -605,7 +617,7 @@ class JsonReportGenerator(BaseReportGenerator):
             },
         }
 
-    def _standardize_file_result(self, file_result: AnalysisResult) -> Dict[str, Any]:
+    def _standardize_file_result(self, file_result: AnalysisResult, engine: str) -> Dict[str, Any]:
         """标准化单个文件结果"""
         return {
             "file_path": file_result.file_path,
@@ -626,7 +638,7 @@ class JsonReportGenerator(BaseReportGenerator):
                     "cwe_id": vuln.cwe_id,
                     "owasp_category": vuln.owasp_category,
                     "metadata": {
-                        "detected_by": "hybrid_analysis",
+                        "detected_by": engine,
                         "detection_timestamp": datetime.now().isoformat(),
                     },
                 }
@@ -639,8 +651,8 @@ class JsonReportGenerator(BaseReportGenerator):
         """提取所有推荐建议"""
         recommendations = set()
         for file_result in results.get("file_results", []):
-            recommendations.update(file_result.get("recommendations", []))
-        return list(recommendations)
+            recommendations.update(file_result.recommendations)
+        return sorted(recommendations)
 
     def _get_most_common_severity(self, severity_breakdown: Dict[str, Any]) -> str:
         """获取最常见的严重度"""
@@ -823,18 +835,35 @@ class HtmlReportGenerator(BaseReportGenerator):
             background: linear-gradient(90deg, #27ae60, #f39c12, #e74c3c);
             transition: width 0.3s ease;
         }}
+        body {{ background: #eef3f8; color: #162d46; overflow-wrap: anywhere; }}
+        .container {{ border-top: 6px solid #086b67; }}
+        .summary-card {{ border-left-color: #086b67; }}
+        .toolbar:not([hidden]) {{ display: flex; gap: 1rem; align-items: center; flex-wrap: wrap;
+                    padding: 1rem; background: #e9f4f3; border-radius: 8px; }}
+        .toolbar input[type=search] {{ min-width: 0; flex: 1; padding: .6rem;
+                    border: 1px solid #577681; border-radius: 6px; font: inherit; }}
+        .file-result summary {{ cursor: pointer; font-weight: 600; }}
+        .incomplete {{ color: #962c14; font-weight: 600; }}
+        .code-snippet {{ white-space: pre-wrap; }}
+        .stats-table {{ overflow-x: auto; }}
+        @media(max-width: 600px) {{
+            body, .container {{ padding: 10px; }}
+            .summary-grid {{ grid-template-columns: 1fr; }}
+            h1 {{ font-size: 1.4rem; }}
+        }}
     </style>
 </head>
 <body>
     <div class="container">
-        <h1>🔍 AI代码安全审计报告</h1>
+        <h1>CodeSentinel · 代码安全审计报告</h1>
         <p><strong>生成时间:</strong> {current_time}</p>
-        <p><strong>分析引擎:</strong> {analysis_engine}</p>
+        <p><strong>分析引擎:</strong> {escape(str(analysis_engine))}</p>
 
         <div class="summary-grid">
             <div class="summary-card">
                 <h3>📊 扫描统计</h3>
                 <p><strong>文件数:</strong> {stats['total_files']}</p>
+                <p><strong>未完成:</strong> {stats['failed_files']}　<strong>命中缓存:</strong> {stats['cache_hits']}</p>
                 <p><strong>漏洞数:</strong> {stats['total_vulnerabilities']}</p>
                 <p><strong>扫描时间:</strong> {stats['scan_time']}秒</p>
             </div>
@@ -885,7 +914,13 @@ class HtmlReportGenerator(BaseReportGenerator):
             </table>
         </div>
 
-        <h2>📋 详细分析结果</h2>
+        <h2>详细分析结果</h2>
+        <div class="toolbar" hidden id="filters">
+            <label for="query">文件路径</label>
+            <input id="query" type="search" placeholder="输入文件名筛选">
+            <label><input type="checkbox" id="attention"> 仅显示有问题或未完成的文件</label>
+            <output id="count" aria-live="polite"></output>
+        </div>
 """
 
         # 添加详细的漏洞信息
@@ -897,6 +932,25 @@ class HtmlReportGenerator(BaseReportGenerator):
 
         html += """
     </div>
+    <script>
+    const rows = [...document.querySelectorAll('details.file-result')];
+    const query = document.getElementById('query');
+    const attention = document.getElementById('attention');
+    const filters = document.getElementById('filters');
+    function filterFiles() {
+        const term = query.value.trim().toLowerCase();
+        let count = 0;
+        for (const row of rows) {
+            row.hidden = (attention.checked && row.dataset.state === 'clean') ||
+                         !row.querySelector('summary span').textContent.toLowerCase().includes(term);
+            if (!row.hidden) count++;
+        }
+        document.getElementById('count').textContent = count + ' / ' + rows.length + ' 个文件';
+    }
+    filters.hidden = false;
+    filters.addEventListener('input', filterFiles);
+    filterFiles();
+    </script>
 </body>
 </html>
 """
@@ -907,11 +961,12 @@ class HtmlReportGenerator(BaseReportGenerator):
         """获取风险等级对应的CSS类"""
         risk_class_map = {
             "极高风险": "high-risk",
-            "高风险": "medium-risk",
-            "中等风险": "low-risk",
+            "高风险": "high-risk",
+            "中等风险": "medium-risk",
+            "扫描不完整": "medium-risk",
             "低风险": "low-risk",
         }
-        return risk_class_map.get(risk_level, "low-risk")
+        return risk_class_map.get(risk_level.rstrip("."), "low-risk")
 
     def _generate_html_file_section(
         self, file_result: AnalysisResult, index: int
@@ -921,15 +976,20 @@ class HtmlReportGenerator(BaseReportGenerator):
         vulnerabilities = file_result.vulnerabilities
         security_score = file_result.security_score
 
+        incomplete = file_result.analysis_status != "completed"
+        state = "incomplete" if incomplete else "issues" if vulnerabilities else "clean"
+        label = "未完成" if incomplete else f"{len(vulnerabilities)} 个问题"
+        expanded = "" if state == "clean" else "open"
         section = f"""
-        <div class="file-result">
-            <h3>📄 文件 {index}: {file_path}</h3>
-            <p><strong>安全评分:</strong> {security_score}/100</p>
+        <details class="file-result" data-state="{state}" {expanded}>
+            <summary>{index}. <span>{escape(str(file_path))}</span> · {label}</summary>
 """
-
-        if not vulnerabilities:
-            section += "<p>✅ 未检测到安全漏洞</p>"
+        if incomplete:
+            reason = next(iter(file_result.recommendations), "请检查分析器配置")
+            section += f'<p class="incomplete">分析未完成 · {escape(str(reason))}</p>'
         else:
+            section += f"<p>安全评分 {escape(str(security_score))}/100</p>"
+        if vulnerabilities:
             # 按严重度分组显示
             vuln_by_severity = self._group_vulnerabilities_by_severity(vulnerabilities)
 
@@ -939,23 +999,23 @@ class HtmlReportGenerator(BaseReportGenerator):
                     for vuln in vuln_list:
                         section += self._generate_html_vulnerability(vuln)
 
-        section += "</div>"
+        section += "</details>"
         return section
 
     def _generate_html_vulnerability(self, vuln: Vulnerability) -> str:
         """生成HTML漏洞信息"""
         return f"""
         <div class="vulnerability {vuln.severity.value}">
-            <h4>{vuln.type} (第{vuln.line}行)</h4>
+            <h4>{escape(str(vuln.type))} (第{escape(str(vuln.line))}行)</h4>
             <p><strong>严重度:</strong> <span class="severity-badge severity-{vuln.severity.value}">
                 {self._format_severity(vuln.severity)}
             </span></p>
             <p><strong>置信度:</strong> {vuln.confidence:.1%}</p>
-            <p><strong>描述:</strong> {vuln.description}</p>
-            {f'<div class="code-snippet">{vuln.code_snippet}</div>' if vuln.code_snippet else ''}
-            <p><strong>修复建议:</strong> {vuln.remediation}</p>
-            {f'<p><strong>CWE:</strong> {vuln.cwe_id}</p>' if vuln.cwe_id else ''}
-            {f'<p><strong>OWASP:</strong> {vuln.owasp_category}</p>' if vuln.owasp_category else ''}
+            <p><strong>描述:</strong> {escape(str(vuln.description))}</p>
+            {f'<div class="code-snippet">{escape(str(vuln.code_snippet))}</div>' if vuln.code_snippet else ''}
+            <p><strong>修复建议:</strong> {escape(str(vuln.remediation))}</p>
+            {f'<p><strong>CWE:</strong> {escape(str(vuln.cwe_id))}</p>' if vuln.cwe_id else ''}
+            {f'<p><strong>OWASP:</strong> {escape(str(vuln.owasp_category))}</p>' if vuln.owasp_category else ''}
         </div>
 """
 
@@ -976,7 +1036,7 @@ class HtmlReportGenerator(BaseReportGenerator):
         for rec in sorted(all_recommendations):
             html += f"""
         <div class="recommendation">
-            {rec}
+            {escape(str(rec))}
         </div>
 """
         return html
@@ -1026,6 +1086,7 @@ class XmlReportGenerator(BaseReportGenerator):
 
         # 添加摘要
         summary = ET.SubElement(root, "Summary")
+        ET.SubElement(summary, "FailedFiles").text = str(stats["failed_files"])
         ET.SubElement(summary, "TotalFiles").text = str(stats["total_files"])
         ET.SubElement(summary, "TotalVulnerabilities").text = str(
             stats["total_vulnerabilities"]
@@ -1093,7 +1154,7 @@ class XmlReportGenerator(BaseReportGenerator):
         recommendations = set()
         for file_result in results.get("file_results", []):
             recommendations.update(file_result.recommendations)
-        return list(recommendations)
+        return sorted(recommendations)
 
 
 # 报告生成器工厂
