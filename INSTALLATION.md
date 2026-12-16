@@ -1,4 +1,14 @@
-# CodeSentinel v2.0.0 — Installation Guide
+# CodeSentinel v2.1.0 — Installation Guide
+
+## Choose a Windows x64 download
+
+Download from [GitHub Releases](https://github.com/superFRANK666/CodeSentinel/releases/tag/v2.1.0).
+
+- **CodeSentinel-Setup-x64-v2.1.0.exe** installs the full package for your account. Launch from Start or open `%LOCALAPPDATA%\Programs\CodeSentinel`. Remove it from Installed apps. Configuration, caches and personal reports can remain in the folder.
+- **CodeSentinel-Windows-v2.1.0.zip** is portable. Extract the entire archive before opening the EXE.
+- **CodeSentinel.exe** runs the core CLI and interactive menu without Python. Choose Setup or ZIP for CMD, PowerShell, rules and examples.
+
+Compare the downloaded file's SHA-256 with the matching entry in the release's `checksums.txt`. These binaries are unsigned. Use a trusted working directory. The EXE reports 2.1.0 with `--version` and the wrapper reports protocol 2.0.0 with `spec-version`.
 
 ## Package Contents
 
@@ -17,7 +27,7 @@
 ## System Requirements
 
 - Windows 10 or Windows 11 (64-bit)
-- PowerShell 7+ (pwsh on PATH)
+- PowerShell 7+ for the wrapper only (pwsh on PATH)
 - Optional: Node.js + ESLint (for enhanced JavaScript/TypeScript analysis)
 - Optional: OpenAI API key (for AI-assisted analysis mode)
 
@@ -44,7 +54,7 @@
 ### Method 2: Quick Start Script
 
 1. **Double-click `quick_start.bat`**
-2. **Choose a quick action** or press Enter for the native interactive menu
+2. Use the native interactive menu. Options 6 and 7 save and compare snapshots.
 3. **Or pass arguments directly:** `quick_start.bat scan . -Format json -Output report.json`
 
 ## Configuration

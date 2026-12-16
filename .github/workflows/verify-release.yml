@@ -1,0 +1,27 @@
+name: Verify published Windows release
+on:
+  workflow_dispatch:
+    inputs:
+      checksum:
+        description: SHA256 of the tested checksums.txt
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify-public-download:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install test tools
+        run: python -m pip install "pytest>=8,<9" "pytest-cov>=7,<8" -r requirements.txt
+      - name: Download public assets and verify installation
+        env:
+          EXPECTED: ${{ inputs.checksum }}
+        run: python scripts/verify_windows.py --public-checksum "$env:EXPECTED"

@@ -1,0 +1,57 @@
+name: Stage tested Windows release
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful master CI run ID for this commit
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency: windows-release-draft
+
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Stage only verified assets from this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_ID: ${{ inputs.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CI_ID" =~ ^[0-9]+$ ]]
+          api="repos/$GITHUB_REPOSITORY"
+          gh api "$api/actions/runs/$CI_ID" | jq -e --arg sha "$GITHUB_SHA" '
+            .head_sha == $sha and .path == ".github/workflows/ci.yml" and
+            .event == "push" and .head_branch == "master" and .conclusion == "success"'
+          gh api "$api/actions/runs/$CI_ID/artifacts" --jq '.artifacts[] | select(.name=="windows-release" and .expired==false)' > artifact.json
+          id=$(jq -er .id artifact.json)
+          gh api "$api/actions/artifacts/$id/zip" > candidate.zip
+          test "sha256:$(sha256sum candidate.zip | cut -d' ' -f1)" = "$(jq -er .digest artifact.json)"
+          unzip -q candidate.zip -d candidate
+          cd candidate
+          sha256sum --check checksums.txt
+          test "$(jq -er .commit manifest.json)" = "$GITHUB_SHA"
+          tag="v$(jq -er .version manifest.json)"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          files=(CodeSentinel.exe "CodeSentinel-Windows-$tag.zip" "CodeSentinel-Setup-x64-$tag.exe" manifest.json checksums.txt)
+          for file in "${files[@]}"; do test -s "$file"; done
+          draft=$(gh api "$api/releases" -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" \
+            -f name="CodeSentinel $tag" -f body="$(cat ../RELEASE_NOTES.md)" -F draft=true --jq .id)
+          for file in "${files[@]}"; do
+            url="https://uploads.github.com/$api/releases/$draft/assets?name=$file"
+            remote=$(gh api --method POST "$url" -H 'Content-Type: application/octet-stream' --input "$file" --jq .digest)
+            test "$remote" = "sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            echo "$file $remote"
+          done
+          echo "Draft $draft is ready for review"

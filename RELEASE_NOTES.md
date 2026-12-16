@@ -1,77 +1,18 @@
-# CodeSentinel v2.0.0
+# CodeSentinel v2.1.0 · Windows x64
 
-A major release bringing production-grade security analysis capabilities with CI/CD-first design.
+推荐下载 **CodeSentinel-Setup-x64-v2.1.0.exe**，按当前用户安装，无需管理员权限。需要免安装完整工具包时请选择 **CodeSentinel-Windows-v2.1.0.zip**。独立 **CodeSentinel.exe** 包含核心扫描、快照和报告对比，CMD 和 PowerShell 包装器随安装包及 ZIP 提供。
 
-## Highlights
+- 新增离线报告对比、精简快照和 CI 新增问题门槛。交互菜单第 6、7 项可直接使用。
+- HTML 报告支持搜索、按严重级别筛选、按页浏览和打印。共享统计时可使用 `--summary-only`。
+- 改善低配置设备的并发控制、弱网超时和不完整扫描提示。
+- 保持包装器协议与报告格式版本 2.0.0。包装器需要 PowerShell 7，核心 EXE 无需另装 Python。
 
-- **Secret Scanning** — First-class secret detection with pattern, entropy, and context heuristics. Includes detector metadata for triage workflows.
-- **Dependency Risk Analysis** — Manifest and lockfile scanning with policy and advisory support for supply chain security.
-- **SARIF 2.1.0 Output** — Full SARIF support with policy and baseline metadata, ready for GitHub Code Scanning and other CI platforms.
-- **Incremental Scanning** — File-hash based diff scanning with persistent cache index. Only re-analyze changed files for faster CI runs.
-- **Policy Engine v2** — Deterministic `pass|fail|blocked` outcomes with configurable scopes, built-in CI profiles (`ci_pr_fast`, `ci_pr_strict`, `ci_main_strict`), and policy pack overlays.
-- **Unified Confidence Scoring (UCS v1)** — Structured confidence rationale with normalized levels for precise policy gating and false-positive reduction.
-- **Portfolio Scanning** — Manifest-driven batch analysis across multiple projects with aggregate CI decision contracts.
-- **Baseline Suppression** — Evolved baseline format with stable finding identity (`finding_id` + `fingerprint_version=v2`) for reliable dedup and suppression.
-
-## What's New
-
-### Analysis
-- First-class secret scanning stage (`-Enable secrets`)
-- First-class dependency risk stage (`-Enable deps`)
-- Unified Confidence Scoring v1 with structured rationale
-- Stable finding identity with `finding_id`, `fingerprint_version=v2`, `dedup_key`
-
-### CI/CD Integration
-- SARIF 2.1.0 adapter with full metadata
-- Deterministic exit code contract (0/10/11/12/20/30/40/50/60)
-- Policy Decision Contract v2 with `pass|fail|blocked`
-- Built-in policy profiles for common CI scenarios
-- Partial scan semantics with dedicated exit code `12`
-
-### Workflow
-- Incremental/diff scan with persistent file-hash cache
-- Baseline suppression with incremental status tracking
-- Policy pack finding overlays (rule/category suppression, severity overrides)
-- Portfolio/batch scanning with aggregate decisions
-- Scope contract v1.1 with decision-trace diagnostics
-
-### Infrastructure
-- Machine-readable error envelopes with codes, hints, doc URLs
-- Provenance metadata in every report (run ID, binary hash, ruleset version)
-- Comprehensive JSON schemas for all data contracts
-- Golden assertion test fixtures for deterministic verification
-
-## Supported Languages
-
-| Tier | Languages | Status |
-|------|-----------|--------|
-| Baseline | Python, JavaScript, TypeScript | Verified |
-| Tier 1 | Java, C#, Go | Planned |
-| Tier 2 | PHP, Ruby, Rust, Kotlin, Swift | Planned |
-| Tier 3 | PowerShell, Shell/Bash, SQL | Planned |
-
-## System Requirements
-
-- Windows 10/11 (64-bit)
-- PowerShell 5.1+
-- Optional: Node.js + ESLint, OpenAI API key
-
-## Getting Started
+Windows x64 users can choose the per-user installer, portable ZIP or standalone CLI. For the complete wrapper and examples use Setup or ZIP. Check downloads with SHA-256 against `checksums.txt`. The executables are unsigned. User configuration and locally created reports can remain after uninstall.
 
 ```powershell
-.\codesentinel.cmd spec-version
-.\codesentinel.cmd scan . -Format json -Output report.json
-.\codesentinel.cmd scan . -Enable secrets,deps -Format sarif -Output report.sarif
+Get-FileHash .\CodeSentinel-Setup-x64-v2.1.0.exe -Algorithm SHA256
+.\CodeSentinel.exe --version
+.\CodeSentinel.exe compare --help
 ```
 
-See [INSTALLATION.md](INSTALLATION.md) for detailed setup instructions.
-
-## SHA256
-
-```
-05B0605BDF4AB812F3400953FF13D279D8B8DB785DAF53F43B1B8270CE72EBE4  CodeSentinel.exe
-```
-
----
-
-**Full Changelog:** [CHANGELOG.md](CHANGELOG.md)
+[安装指南](https://github.com/superFRANK666/CodeSentinel/blob/v2.1.0/INSTALLATION.md) · [报告对比](https://github.com/superFRANK666/CodeSentinel/blob/v2.1.0/docs/report-review.md)

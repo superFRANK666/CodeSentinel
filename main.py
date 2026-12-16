@@ -98,7 +98,7 @@ class SecurityAuditCLI:
     def _create_argument_parser(self) -> argparse.ArgumentParser:
         """创建参数解析器"""
         parser = argparse.ArgumentParser(
-            description="AI代码安全审计CLI工具 v2.0.0 - 智能检测代码安全漏洞",
+            description="AI代码安全审计CLI工具 v2.1.0 - 智能检测代码安全漏洞",
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog="""
 示例用法:
@@ -232,7 +232,7 @@ class SecurityAuditCLI:
         parser.add_argument(
             '--version',
             action='version',
-            version='%(prog)s 2.0.0'
+            version='%(prog)s 2.1.0'
         )
 
         return parser
@@ -500,7 +500,7 @@ class SecurityAuditCLI:
     async def show_interactive_mode(self) -> bool:
         """显示交互式界面"""
         try:
-            print("\nCodeSentinel 2.0.0 · 代码安全审计")
+            print("\nCodeSentinel 2.1.0 · 代码安全审计")
             print("默认在本地分析，选择 AI 或混合模式可能会发送代码。")
             while True:
                 print("\n" + "="*60)

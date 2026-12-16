@@ -1,6 +1,8 @@
 <p align="right"><a href="README.md">English</a></p>
 
-# CodeSentinel v2.0.0
+# CodeSentinel v2.1.0
+
+[Windows x64 Setup](https://github.com/superFRANK666/CodeSentinel/releases/download/v2.1.0/CodeSentinel-Setup-x64-v2.1.0.exe) · [ZIP](https://github.com/superFRANK666/CodeSentinel/releases/download/v2.1.0/CodeSentinel-Windows-v2.1.0.zip) · [SHA-256](https://github.com/superFRANK666/CodeSentinel/releases/download/v2.1.0/checksums.txt)
 
 面向 Windows 的代码安全分析 CLI，强调确定性、可审计和 CI/CD 可集成。
 

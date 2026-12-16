@@ -1,0 +1,118 @@
+"""Verify the local candidate or re-download the same public release on a fresh Windows runner."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.request import urlopen
+from zipfile import ZipFile
+
+from create_release import ASSETS, EXE, ROOT, VERSION, digest
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def download(folder, checksum):
+    base = f"https://github.com/superFRANK666/CodeSentinel/releases/download/v{VERSION}/"
+    for name in ("checksums.txt", "manifest.json", EXE, f"CodeSentinel-Windows-v{VERSION}.zip",
+                 f"CodeSentinel-Setup-x64-v{VERSION}.exe"):
+        for attempt in range(3):
+            try:
+                with urlopen(base + name, timeout=90) as source, (folder / name).open("wb") as target:
+                    shutil.copyfileobj(source, target)
+                break
+            except OSError:
+                if attempt == 2:
+                    raise
+                time.sleep(3)
+        if name == "checksums.txt":
+            require(digest(folder / name) == checksum, "Public checksums differ from CI")
+        print("Downloaded", name, flush=True)
+
+
+def verify_files(directory):
+    found = set()
+    for line in (directory / "checksums.txt").read_text(encoding="utf-8").splitlines():
+        expected, name = line.split("  ", 1)
+        path = (directory / name).resolve()
+        require(path.is_relative_to(directory.resolve()) and name not in found, "Invalid checksum path")
+        require(digest(path) == expected, f"Checksum mismatch for {name}")
+        found.add(name)
+    require(EXE in found, "Missing binary checksum")
+    return found
+
+
+def smoke(app, cwd):
+    def command(*args, code=0):
+        run = subprocess.run(args, cwd=cwd, timeout=90, capture_output=True, encoding="utf-8", errors="replace")
+        require(run.returncode == code, f"{args}: {run.returncode} {run.stderr} {run.stdout[:300]}")
+        return run.stdout.strip()
+
+    require(command(app / EXE, "--version").endswith(VERSION), "CLI version mismatch")
+    require(command(app / "quick_start.bat", "spec-version") == "2.0.0", "Launcher failed")
+    wrapper = app / "codesentinel.cmd"
+    require(json.loads(command(wrapper, "config-validate", "-ConfigFile", app / "codesentinel.config.json"))["valid"],
+            "Config failed")
+    command(wrapper, "rules-list")
+    sample = app / "examples/review"
+    output = cwd / "对比.html"
+    command(wrapper, "compare", sample / "after.json", "-DiffFrom", sample / "before.json",
+            "-FailOn", "high", "-Format", "html", "-Output", output, code=11)
+    require("触发门槛" in output.read_text(encoding="utf-8"), "Offline report failed")
+    print("Verified packaged CLI, launcher, configuration, rules and comparison", app, flush=True)
+
+
+def verify(folder, temp):
+    files = verify_files(folder)
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    expected = os.environ.get("GITHUB_SHA") or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    require(manifest["commit"] == expected and manifest["version"] == VERSION, "Unexpected build")
+    require(files == set(manifest["assets"]) | {"manifest.json"}, "Asset list mismatch")
+    for name, meta in manifest["assets"].items():
+        require(digest(folder / name) == meta["sha256"] and (folder / name).stat().st_size == meta["size_bytes"],
+                f"Invalid manifest entry {name}")
+    portable = temp / "便携 版"
+    with ZipFile(folder / f"CodeSentinel-Windows-v{VERSION}.zip") as archive:
+        archive.extractall(portable)
+    contents = verify_files(portable)
+    require(digest(portable / EXE) == digest(folder / EXE), "Portable EXE differs")
+    smoke(portable, temp)
+    installed = temp / "安装 目录"
+    setup = folder / f"CodeSentinel-Setup-x64-v{VERSION}.exe"
+    silent = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
+    subprocess.run([setup, *silent, "/NOICONS", f"/DIR={installed}"], check=True, timeout=120)
+    require(verify_files(installed) == contents, "Installer contents differ")
+    require(digest(installed / EXE) == digest(folder / EXE), "Installed EXE differs")
+    smoke(installed, temp)
+    env = dict(os.environ, CODESENTINEL_TEST_EXE=str(installed / EXE))
+    subprocess.run([sys.executable, "-m", "pytest", "--no-cov", "-W", "error", "tests/integration/test_cli.py"],
+                   cwd=ROOT, env=env, check=True)
+    subprocess.run([installed / "unins000.exe", *silent], check=True, timeout=90)
+    for _ in range(30):
+        if not (installed / EXE).exists():
+            break
+        time.sleep(1)
+    require(not (installed / EXE).exists(), "Uninstall failed")
+    print("Windows install, integration tests and uninstall passed", VERSION)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--public-checksum", help="Expected SHA256 of checksums.txt from the CI artifact")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        assets = ASSETS
+        if args.public_checksum:
+            assets = root / "download"
+            assets.mkdir()
+            download(assets, args.public_checksum)
+        verify(assets, root)

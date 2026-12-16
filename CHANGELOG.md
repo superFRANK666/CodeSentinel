@@ -2,7 +2,9 @@
 
 All notable changes to CodeSentinel will be documented in this file.
 
-## Unreleased
+## [2.1.0] - 2026-12-16
+
+- Windows x64 per-user installer, portable ZIP, standalone executable and automatic SHA-256 verification.
 
 - Added offline comparison for saved Python and Windows reports, with HTML filters, Markdown summaries, JSON and console output.
 - Added compact v1 scan snapshots and an optional CI gate for new and escalated findings. Missing coverage takes precedence over a passing gate.

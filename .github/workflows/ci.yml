@@ -61,7 +61,7 @@ jobs:
           grep -q "CodeSentinel" review.html
 
   wrapper-smoke:
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 15
     steps:
       - name: Checkout code
@@ -80,18 +80,17 @@ jobs:
           $chardet = (Resolve-Path wheels/chardet-*-py3-none-any.whl).Path
           python -m pip install $chardet tzdata -r requirements.txt "pyinstaller>=6.10,<7" "pytest>=8,<9" "pytest-cov>=7,<8"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m PyInstaller --noconfirm --clean --onefile --name CodeSentinel --collect-data src.infrastructure --collect-data src.application.review main.py
+          python scripts/create_release.py
 
-      - name: Exercise the EXE and CMD wrapper outside the checkout
-        shell: pwsh
-        run: |
-          $env:CODESENTINEL_TEST_EXE = (Resolve-Path .\dist\CodeSentinel.exe).Path
-          python -m pytest --no-cov -W error tests/integration/test_cli.py
+      - name: Verify portable package, per-user installation and uninstall
+        run: python scripts/verify_windows.py
 
-      - name: Verify wrapper spec version
-        shell: pwsh
-        run: .\codesentinel.cmd spec-version
-
-      - name: Validate default config
-        shell: pwsh
-        run: pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\codesentinel.ps1 config-validate -ErrorFormat json
+      - name: Keep tested Windows assets
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-release
+          path: dist/assets/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

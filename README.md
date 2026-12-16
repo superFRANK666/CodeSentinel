@@ -1,4 +1,6 @@
-# CodeSentinel v2.0.0
+# CodeSentinel v2.1.0
+
+[Windows x64 Setup](https://github.com/superFRANK666/CodeSentinel/releases/download/v2.1.0/CodeSentinel-Setup-x64-v2.1.0.exe) · [ZIP](https://github.com/superFRANK666/CodeSentinel/releases/download/v2.1.0/CodeSentinel-Windows-v2.1.0.zip) · [SHA-256](https://github.com/superFRANK666/CodeSentinel/releases/download/v2.1.0/checksums.txt)
 
 **Windows-first code security analysis CLI** — deterministic, CI-ready, with optional AI-assisted analysis.
 
