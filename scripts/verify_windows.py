@@ -130,12 +130,16 @@ def verify(folder, temp, signed=False):
     env = dict(os.environ, CODESENTINEL_TEST_EXE=str(installed / EXE))
     subprocess.run([sys.executable, "-m", "pytest", "--no-cov", "-W", "error", "tests/integration/test_cli.py"],
                    cwd=ROOT, env=env, check=True)
-    subprocess.run([installed / "unins000.exe", *silent], check=True, timeout=90)
-    for _ in range(30):
-        if not (installed / EXE).exists():
-            break
-        time.sleep(1)
-    require(not (installed / EXE).exists(), "Uninstall failed")
+    uninstaller = installed / "unins000.exe"
+    config = installed / "codesentinel.config.json"
+    saved = config.read_bytes()
+    subprocess.run([uninstaller, *silent], check=True, timeout=90)
+    # Inno Setup can finish self-removal after the launcher returns on Windows Arm.
+    deadline = time.monotonic() + 60
+    while (installed / EXE).exists() or uninstaller.exists():
+        require(time.monotonic() < deadline, "Uninstall did not remove the app and uninstaller")
+        time.sleep(0.5)
+    require(config.read_bytes() == saved, "Uninstall changed the user's configuration")
     print("Windows install, integration tests and uninstall passed", VERSION)
 
 
