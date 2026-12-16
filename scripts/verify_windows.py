@@ -105,6 +105,8 @@ def verify(folder, temp):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = argparse.ArgumentParser()
     parser.add_argument("--public-checksum", help="Expected SHA256 of checksums.txt from the CI artifact")
     args = parser.parse_args()
