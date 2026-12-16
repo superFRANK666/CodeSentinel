@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: Successful master CI run ID for this commit
+        description: Successful signed Windows run ID for this commit
         type: string
         required: true
 
@@ -25,6 +25,7 @@ jobs:
       - name: Stage only verified assets from this commit
         env:
           GH_TOKEN: ${{ github.token }}
+          WINDOWS_PUBLISHER: ${{ vars.WINDOWS_PUBLISHER }}
           CI_ID: ${{ inputs.run_id }}
         shell: bash
         run: |
@@ -32,8 +33,8 @@ jobs:
           [[ "$CI_ID" =~ ^[0-9]+$ ]]
           api="repos/$GITHUB_REPOSITORY"
           gh api "$api/actions/runs/$CI_ID" | jq -e --arg sha "$GITHUB_SHA" '
-            .head_sha == $sha and .path == ".github/workflows/ci.yml" and
-            .event == "push" and .head_branch == "master" and .conclusion == "success"'
+            .head_sha == $sha and .path == ".github/workflows/signed-release.yml" and
+            .event == "workflow_dispatch" and .head_branch == "master" and .conclusion == "success"'
           gh api "$api/actions/runs/$CI_ID/artifacts" --jq '.artifacts[] | select(.name=="windows-release" and .expired==false)' > artifact.json
           id=$(jq -er .id artifact.json)
           gh api "$api/actions/artifacts/$id/zip" > candidate.zip
@@ -42,6 +43,8 @@ jobs:
           cd candidate
           sha256sum --check checksums.txt
           test "$(jq -er .commit manifest.json)" = "$GITHUB_SHA"
+          test -n "$WINDOWS_PUBLISHER"
+          test "$(jq -er .publisher manifest.json)" = "$WINDOWS_PUBLISHER"
           tag="v$(jq -er .version manifest.json)"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           files=(CodeSentinel.exe "CodeSentinel-Windows-$tag.zip" "CodeSentinel-Setup-x64-$tag.exe" manifest.json checksums.txt)

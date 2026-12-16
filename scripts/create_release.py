@@ -1,5 +1,6 @@
 """Build and package Windows x64 assets from a clean checkout (Python 3.12)."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -34,11 +35,7 @@ def checksum_list(paths, base):
 
 
 def build():
-    compiler = shutil.which("ISCC") or Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6" / "ISCC.exe"
-    for folder in (ASSETS, PAYLOAD):
-        folder.mkdir(parents=True, exist_ok=True)
-        if any(folder.iterdir()):
-            raise SystemExit(f"Build from a clean checkout. Non-empty directory: {folder}")
+    DIST.mkdir(exist_ok=True)
     version = tuple(map(int, VERSION.split("."))) + (0,)
     info = DIST / "version.txt"
     info.write_text(f"""VSVersionInfo(
@@ -47,7 +44,7 @@ def build():
         StringStruct('ProductName', 'CodeSentinel'), StringStruct('FileDescription', 'CodeSentinel CLI'),
         StringStruct('OriginalFilename', '{EXE}'), StringStruct('FileVersion', '{VERSION}'),
         StringStruct('ProductVersion', '{VERSION}')])]),
-        VarFileInfo([VarStruct('Translation', [1033, 1200])])])""", encoding="utf-8")
+        VarFileInfo([VarStruct('Translation', [1033, 1200])])])""", encoding="utf-8", newline="\n")
     subprocess.run([
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--noupx",
         "--name", "CodeSentinel", "--version-file", info, "--specpath", DIST,
@@ -56,6 +53,28 @@ def build():
     binary = DIST / EXE
     if subprocess.check_output([binary, "--version"], text=True).strip().split()[-1] != VERSION:
         raise SystemExit("CLI version mismatch")
+    package()
+    seal()
+
+
+def signature(path):
+    publisher = os.environ.get("WINDOWS_PUBLISHER", "").strip()
+    if not publisher:
+        raise SystemExit("WINDOWS_PUBLISHER must be the expected full certificate subject")
+    subprocess.run(["pwsh", "-NoProfile", "-File", ROOT / "scripts/verify_signature.ps1",
+                    "-Path", path, "-Publisher", publisher], check=True)
+    return publisher
+
+
+def package(signed=False):
+    binary = DIST / EXE
+    if signed:
+        signature(binary)
+    for folder in (ASSETS, PAYLOAD):
+        folder.mkdir(parents=True, exist_ok=True)
+        if any(folder.iterdir()):
+            raise SystemExit(f"Non-empty package directory: {folder}")
+    compiler = shutil.which("ISCC") or Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6" / "ISCC.exe"
     shutil.copyfile(binary, ASSETS / EXE)
     shutil.copyfile(binary, PAYLOAD / EXE)
     tracked = subprocess.check_output(
@@ -70,22 +89,39 @@ def build():
         shutil.copyfile(source, dest)
     contents = [p for p in PAYLOAD.rglob("*") if p.is_file()]
     internal = PAYLOAD / "checksums.txt"
-    internal.write_text(checksum_list(contents, PAYLOAD), encoding="utf-8")
+    internal.write_text(checksum_list(contents, PAYLOAD), encoding="utf-8", newline="\n")
     archive = ASSETS / f"CodeSentinel-Windows-v{VERSION}.zip"
     with ZipFile(archive, "w", compression=ZIP_DEFLATED) as zf:
         for path in sorted([*contents, internal]):
             zf.write(path, path.relative_to(PAYLOAD).as_posix())
     subprocess.run([compiler, "/Qp", f"/DAppVersion={VERSION}", ROOT / "scripts/windows.iss"], check=True)
+
+
+def seal(signed=False):
+    binary = ASSETS / EXE
+    archive = ASSETS / f"CodeSentinel-Windows-v{VERSION}.zip"
     setup = ASSETS / f"CodeSentinel-Setup-x64-v{VERSION}.exe"
+    publisher = None
+    if signed:
+        publisher = signature(binary)
+        signature(setup)
     products = [setup, binary, archive]
     manifest = ASSETS / "manifest.json"
     manifest.write_text(json.dumps({
-        "version": VERSION, "platform": "windows-x64",
+        "version": VERSION, "platform": "windows-x64", "publisher": publisher,
         "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "assets": {p.name: {"sha256": digest(p), "size_bytes": p.stat().st_size} for p in products},
-    }, indent=2), encoding="utf-8")
-    (ASSETS / "checksums.txt").write_text(checksum_list([setup, ASSETS / EXE, archive, manifest], ASSETS), encoding="utf-8")
+    }, indent=2), encoding="utf-8", newline="\n")
+    (ASSETS / "checksums.txt").write_text(checksum_list([setup, ASSETS / EXE, archive, manifest], ASSETS), encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":
-    build()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("phase", nargs="?", choices=["build", "package-signed", "seal-signed"], default="build")
+    phase = parser.parse_args().phase
+    if phase == "package-signed":
+        package(signed=True)
+    elif phase == "seal-signed":
+        seal(signed=True)
+    else:
+        build()

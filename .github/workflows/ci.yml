@@ -82,6 +82,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/create_release.py
 
+      - name: Check OS boundaries and rejection of unsigned candidates
+        run: python scripts/check_windows_contract.py
+
       - name: Verify portable package, per-user installation and uninstall
         run: python scripts/verify_windows.py
 

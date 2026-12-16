@@ -519,7 +519,7 @@ class MarkdownReportGenerator(BaseReportGenerator):
 
 ### 扫描工具信息
 - **工具名称**: AI代码安全审计CLI工具
-- **版本**: 2.1.0
+- **版本**: 2.1.1
 - **分析引擎**: 混合分析（AI + 本地规则）
 - **扫描时间**: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
 
@@ -544,7 +544,7 @@ class MarkdownReportGenerator(BaseReportGenerator):
 对于关键业务系统，建议进行专业的安全审计。
 
 ---
-*报告由 AI代码安全审计工具 v2.1.0 生成*
+*报告由 AI代码安全审计工具 v2.1.1 生成*
 """
 
 
@@ -589,7 +589,7 @@ class JsonReportGenerator(BaseReportGenerator):
         return {
             "scan_metadata": {
                 "tool_name": "AI Code Security Audit Tool",
-                "version": "2.1.0",
+                "version": "2.1.1",
                 "scan_timestamp": datetime.now().isoformat(),
                 "analysis_engine": results.get("scan_summary", {}).get(
                     "analysis_engine", "hybrid"
@@ -1095,7 +1095,7 @@ class XmlReportGenerator(BaseReportGenerator):
         # 添加元数据
         metadata = ET.SubElement(root, "Metadata")
         ET.SubElement(metadata, "ToolName").text = "AI Code Security Audit Tool"
-        ET.SubElement(metadata, "Version").text = "2.1.0"
+        ET.SubElement(metadata, "Version").text = "2.1.1"
         ET.SubElement(metadata, "AnalysisEngine").text = results.get(
             "scan_summary", {}
         ).get("analysis_engine", "hybrid")

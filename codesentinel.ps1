@@ -66,7 +66,7 @@ $Script:InputBound = @{} + $PSBoundParameters
 
 $SpecVersion = "2.0.0"
 $ReportVersion = "2.0.0"
-$WrapperVersion = "2.1.0"
+$WrapperVersion = "2.1.1"
 $SeverityOrder = @{ critical = 5; high = 4; medium = 3; low = 2; info = 1 }
 $ConfidenceLevelOrder = @{ low = 1; medium = 2; high = 3 }
 $ExitCodes = @{ Success = 0; FindingsPresent = 10; PolicyBreach = 11; PartialResults = 12; UsageError = 20; ConfigError = 30; RuntimeError = 40; DependencyError = 50; InternalError = 60 }

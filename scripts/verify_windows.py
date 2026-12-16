@@ -12,7 +12,7 @@ import time
 from urllib.request import urlopen
 from zipfile import ZipFile
 
-from create_release import ASSETS, EXE, ROOT, VERSION, digest
+from create_release import ASSETS, EXE, ROOT, VERSION, digest, signature
 
 
 def require(condition, message):
@@ -70,7 +70,23 @@ def smoke(app, cwd):
     print("Verified packaged CLI, launcher, configuration, rules and comparison", app, flush=True)
 
 
-def verify(folder, temp):
+def check_desktop(expected, product_type, build):
+    require(product_type == 1, "A Windows client OS is required, not a server")
+    compatible = 19045 <= build < 22000 if expected == "10" else build >= 22000
+    require(compatible, f"Expected Windows {expected}, found build {build}")
+
+
+def desktop(expected):
+    raw = subprocess.check_output([
+        "pwsh", "-NoProfile", "-Command",
+        "Get-CimInstance Win32_OperatingSystem | Select-Object Caption,ProductType,BuildNumber | ConvertTo-Json"
+    ], encoding="utf-8")
+    info = json.loads(raw)
+    check_desktop(expected, info["ProductType"], int(info["BuildNumber"]))
+    print("Desktop OS:", info, flush=True)
+
+
+def verify(folder, temp, signed=False):
     files = verify_files(folder)
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     expected = os.environ.get("GITHUB_SHA") or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
@@ -79,6 +95,11 @@ def verify(folder, temp):
     for name, meta in manifest["assets"].items():
         require(digest(folder / name) == meta["sha256"] and (folder / name).stat().st_size == meta["size_bytes"],
                 f"Invalid manifest entry {name}")
+    if signed:
+        require(signature(folder / EXE) == manifest.get("publisher"), "Publisher mismatch")
+        signature(folder / f"CodeSentinel-Setup-x64-v{VERSION}.exe")
+    else:
+        require(not manifest.get("publisher"), "Signed builds require --signed")
     portable = temp / "便携 版"
     with ZipFile(folder / f"CodeSentinel-Windows-v{VERSION}.zip") as archive:
         archive.extractall(portable)
@@ -91,6 +112,8 @@ def verify(folder, temp):
     subprocess.run([setup, *silent, "/NOICONS", f"/DIR={installed}"], check=True, timeout=120)
     require(verify_files(installed) == contents, "Installer contents differ")
     require(digest(installed / EXE) == digest(folder / EXE), "Installed EXE differs")
+    if signed:
+        signature(installed / EXE)
     smoke(installed, temp)
     env = dict(os.environ, CODESENTINEL_TEST_EXE=str(installed / EXE))
     subprocess.run([sys.executable, "-m", "pytest", "--no-cov", "-W", "error", "tests/integration/test_cli.py"],
@@ -109,7 +132,13 @@ if __name__ == "__main__":
         stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = argparse.ArgumentParser()
     parser.add_argument("--public-checksum", help="Expected SHA256 of checksums.txt from the CI artifact")
+    parser.add_argument("--signed", action="store_true", help="Require embedded signatures and timestamps")
+    parser.add_argument("--desktop", choices=("10", "11"))
     args = parser.parse_args()
+    if args.desktop:
+        desktop(args.desktop)
+    if args.public_checksum and not args.signed:
+        parser.error("Public releases require --signed")
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         assets = ASSETS
@@ -117,4 +146,4 @@ if __name__ == "__main__":
             assets = root / "download"
             assets.mkdir()
             download(assets, args.public_checksum)
-        verify(assets, root)
+        verify(assets, root, args.signed)
