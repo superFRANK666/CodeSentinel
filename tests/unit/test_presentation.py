@@ -75,3 +75,32 @@ async def test_partial_report_keeps_findings_and_incomplete_status(fmt, tmp_path
         assert ET.fromstring(data).findtext("Summary/FailedFiles") == "1"
     else:
         assert "未完成" in data and "offline" in data and "-1/100" not in data
+
+
+@pytest.mark.asyncio
+async def test_interactive_snapshot_and_review_return_to_menu(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    (tmp_path / "正常 示例.py").write_text("print(1)")
+    (tmp_path / "未完成.py").write_text("def (")
+    (tmp_path / "existing.json").write_text("untouched")
+    commands = iter([
+        "6", "", "7", "", "6", "正常 示例.py", "existing.json",
+        "6", '"正常 示例.py"', "reports/first", "6", "未完成.py", "reports/second.json",
+        "7", "existing.json", "reports/first.json",
+        "7", "reports/first.json", "reports/second.json", "reports/对比",
+        "7", "reports/first.json", "reports/first.json", "", "0",
+    ])
+    monkeypatch.setattr("builtins.input", lambda _: next(commands))
+    cli = SecurityAuditCLI()
+    try:
+        assert await cli.initialize()
+        assert await cli.show_interactive_mode()
+    finally:
+        await cli.cleanup()
+    text = capsys.readouterr().out
+    assert "文件已存在" in text and "无法对比报告" in text and "已保存对比报告" in text
+    assert (tmp_path / "existing.json").read_text() == "untouched"
+    assert (tmp_path / "reports/first.json").is_file()
+    assert "对比受限" in (tmp_path / "reports/对比.html").read_text(encoding="utf-8")
+    assert not list(tmp_path.rglob(".codesentinel/python-cache/*.json"))

@@ -12,6 +12,11 @@ This spec defines the stable wrapper contract implemented by `codesentinel.ps1`.
 - `rules-pin`
 - `baseline-create [report.json]`
 - `batch-scan [manifest.json]`
+- `compare CURRENT -DiffFrom PREVIOUS`
+
+### Offline comparison
+
+Use two saved scan reports with the [offline review command](report-review.md). It accepts `-Format console|json|markdown|html`, `-Output`, `-FailOn LEVEL`, `-BeforeRoot`, `-AfterRoot`, `-SummaryOnly` and `-ErrorFormat`. For this command only, `-DiffFrom` names the previous JSON report. It bypasses scan configuration and profiles. Exit 11 indicates a new or escalated finding at or above the specified level. Exit 12 takes precedence if coverage is limited. Both outcomes retain the report.
 
 ## 2) Global Options
 

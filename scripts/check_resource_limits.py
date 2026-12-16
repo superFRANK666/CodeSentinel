@@ -31,12 +31,22 @@ def main():
                 [sys.executable, cli, "src", "--workers", "1", "--format", "json", "--quiet"],
                 cwd=work, preexec_fn=limit_child, timeout=90, check=True, stdout=subprocess.PIPE,
             )
+            (Path(work) / f"{expected_hits}.json").write_bytes(run.stdout)
             report = json.loads(run.stdout)
             assert report["summary"]["failed_files"] == 0
             assert report["summary"]["cache_hits"] == expected_hits
             assert [Path(row["file_path"]).name for row in report["results"]] == names
             peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024
             print(f"files={len(names)} cache_hits={expected_hits} peak_rss_mib={peak:.1f}")
+        comparison = subprocess.run(
+            [sys.executable, cli, "compare", "0.json", f"{len(names)}.json",
+             "-f", "json", "--fail-on-new", "low"],
+            cwd=work, preexec_fn=limit_child, timeout=30, check=True, stdout=subprocess.PIPE,
+        )
+        review = json.loads(comparison.stdout)
+        assert review["coverage"]["complete"] and review["gate"]["decision"] == "pass"
+        assert not review["changes"]
+        print(f"offline comparison passed for {len(names)} files")
 
 
 if __name__ == "__main__":

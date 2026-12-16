@@ -1,0 +1,84 @@
+{
+  "schema": "codesentinel.snapshot.v1",
+  "analysis_engine": "multi_language",
+  "minimum_severity": "low",
+  "total_files": 4,
+  "total_findings": 10,
+  "files": [
+    {
+      "path": "src/account/profile.py",
+      "status": "completed",
+      "findings": [
+        {
+          "rule": "输入校验",
+          "line": 44,
+          "severity": "medium"
+        },
+        {
+          "rule": "调试信息",
+          "line": 82,
+          "severity": "low"
+        }
+      ]
+    },
+    {
+      "path": "src/billing/invoice.py",
+      "status": "completed",
+      "findings": [
+        {
+          "rule": "配置检查",
+          "line": 23,
+          "severity": "high"
+        },
+        {
+          "rule": "异常处理",
+          "line": 62,
+          "severity": "medium"
+        },
+        {
+          "rule": "调试信息",
+          "line": 91,
+          "severity": "low"
+        }
+      ]
+    },
+    {
+      "path": "src/export/表格.py",
+      "status": "completed",
+      "findings": [
+        {
+          "rule": "默认权限检查",
+          "line": 48,
+          "severity": "high"
+        },
+        {
+          "rule": "输出格式检查",
+          "line": 77,
+          "severity": "low"
+        }
+      ]
+    },
+    {
+      "path": "src/settings.py",
+      "status": "completed",
+      "findings": [
+        {
+          "rule": "默认配置检查",
+          "line": 16,
+          "severity": "medium",
+          "anchor": "08cab6760630345cd910a87599fac2cb301f15f6f44ac49465112441bea55fe0"
+        },
+        {
+          "rule": "过期配置",
+          "line": 83,
+          "severity": "low"
+        },
+        {
+          "rule": "日志级别",
+          "line": 91,
+          "severity": "low"
+        }
+      ]
+    }
+  ]
+}

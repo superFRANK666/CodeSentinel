@@ -118,6 +118,25 @@ def test_powershell_report_bridge(tmp_path):
         else:
             assert "| low | a.py:1 |" in text
 
+    # Compare the real wrapper output without loading any scan configuration.
+    (tmp_path / "codesentinel.config.json").write_text("{")
+    previous = tmp_path / "report.json"
+    compared = subprocess.run(
+        [*launcher, "compare", previous, "-DiffFrom", previous,
+         "-Format", "json", "-FailOn", "low", "-SummaryOnly"],
+        cwd=tmp_path, capture_output=True, env=env, timeout=60,
+    )
+    assert compared.returncode == 0, (compared.stdout, compared.stderr)
+    review = json.loads(compared.stdout)
+    assert review["gate"]["decision"] == "pass"
+    assert review["summary"]["unchanged"] == 1 and "changes" not in review
+
+    invalid = subprocess.run(
+        [*launcher, "compare", previous, "-DiffFrom", previous, "-Format", "xml", "-ErrorFormat", "json"],
+        cwd=tmp_path, capture_output=True, env=env, timeout=60,
+    )
+    assert invalid.returncode == 20 and json.loads(invalid.stdout)["code"] == "COMPARISON_FAILED"
+
 
 def test_ai_outage_and_recovery_in_cli(tmp_path, endpoint):
     url, requests, replies = endpoint
@@ -141,3 +160,46 @@ def test_yaml_cli_uses_config_and_rejects_malformed_input(tmp_path):
     assert not (tmp_path / ".codesentinel").exists()
     config.write_text("analyzer: [")
     assert not cli(tmp_path, *args, code=1)
+
+
+def test_offline_review_snapshot_and_gate(tmp_path):
+    source = tmp_path / "示例 folder"
+    source.mkdir()
+    file = source / "main.py"
+    file.write_text("value = 1")
+    before = tmp_path / "previous report.json"
+    now = tmp_path / "current report.json"
+    output = tmp_path / "reports" / "变化.html"
+    cli(tmp_path, str(source), "--no-cache", "-f", "snapshot", "-o", str(before))
+    file.write_text("print(1)")
+    cli(tmp_path, str(source), "--no-cache", "-f", "json", "-o", str(now))
+    raw = json.loads(now.read_text(encoding="utf-8"))["results"][0]
+    assert Path(raw["file_path"]).is_absolute() and raw["project_path"] == "示例 folder/main.py"
+    # A review may run from an unconfigured or offline CI workspace.
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/default.json").write_text("{")
+    args = ["compare", str(before), str(now)]
+    result = json.loads(cli(tmp_path, *args, "--fail-on-new", "low", "-f", "json", code=11))
+    assert result["gate"]["matches"] == result["summary"]["new"] == 1
+    assert result["changes"][0]["path"] == "示例 folder/main.py"
+    cli(tmp_path, *args, "-f", "html", "-o", str(output), "--fail-on-new", "high")
+    html = output.read_text(encoding="utf-8")
+    assert "检查通过" in html and "示例 folder/main.py" in html and 'id="query"' in html
+    assert not (tmp_path / ".codesentinel").exists()
+    original = before.read_bytes()
+    cli(tmp_path, *args, "-o", str(before), code=1)
+    assert before.read_bytes() == original
+
+
+def test_incomplete_review_keeps_output_and_blocks_gate(tmp_path):
+    file = tmp_path / "a.py"
+    file.write_text("print(1)")
+    cli(tmp_path, ".", "--no-cache", "-f", "snapshot", "-o", "previous.json")
+    file.write_text("def (")
+    cli(tmp_path, ".", "--no-cache", "-f", "snapshot", "-o", "current.json", code=1)
+    args = ["compare", "previous.json", "current.json", "--fail-on-new", "high"]
+    review = json.loads(cli(tmp_path, *args, "-f", "json", code=12))
+    assert review["summary"]["unverified"] == 1 and review["summary"]["absent"] == 0
+    assert review["coverage"]["reasons"] == ["after_incomplete"]
+    (tmp_path / "current.json").write_text("{")
+    assert cli(tmp_path, *args, code=2) == ""

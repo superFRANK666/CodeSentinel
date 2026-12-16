@@ -30,6 +30,29 @@ Python 入口默认只在本地分析。HTML 报告支持按路径搜索、折�
 
 选择 AI 或混合模式可能向外部服务发送源码，正则脱敏无法保证清除所有敏感信息。缓存与报告中可能保留代码片段，可用 `--no-cache` 禁用缓存。插件目录需通过 `CODESENTINEL_PLUGIN_DIR` 显式指定。JS 和 TS 依赖安装方法见 [Python CLI 指南](docs/python-cli.md)。
 
+## 离线对比两次扫描
+
+在终端中运行不带参数的 `codesentinel` 或 `CodeSentinel.exe`，选择 6 保存本地快照，选择 7 对比报告并另存为 HTML。
+
+也可以先用仓库自带的模拟数据体验。打开生成的 HTML，点击状态数字筛选，也可以搜索文件和规则、查看位置变化或打印筛选结果。
+
+```sh
+codesentinel compare examples/review/before.json examples/review/after.json -f html -o reports/changes.html
+```
+
+在同一项目根目录分别保存修改前后的精简快照，再按新增和升级的条目判断是否通过 CI。
+
+```sh
+codesentinel src --no-cache -f snapshot -o reports/before.json
+# 修改代码后再次运行
+codesentinel src --no-cache -f snapshot -o reports/after.json
+codesentinel compare reports/before.json reports/after.json --fail-on-new high -f json -o reports/changes.json
+```
+
+- 新增或升级到高危及以上时，示例命令返回 11。两次范围不完整、文件缺失或设置不可比时优先返回 12，报告仍会保存。未再出现的条目需要人工确认修复情况。
+- 快照保留相对路径、规则名、位置和可选的片段摘要，适合内部保存。向团队共享统计时，可在对比命令后加 `--summary-only` 隐去路径与规则名。
+- 使用本次源码构建的 Windows 版本，也可运行 `.\codesentinel.cmd compare current.json -DiffFrom previous.json -Format html -Output changes.html`。详见[离线对比指南](docs/report-review.md)。
+
 ## Windows 发布版快速开始（需要 PowerShell 7+）
 
 ```powershell

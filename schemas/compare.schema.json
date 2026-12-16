@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://codesentinel.local/schemas/compare.schema.json",
+  "title": "CodeSentinel offline comparison v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "summary_only", "summary", "severity", "coverage", "gate"],
+  "properties": {
+    "schema": {"const": "codesentinel.compare.v1"},
+    "summary_only": {"type": "boolean"},
+    "summary": {
+      "type": "object",
+      "required": ["before", "after", "new", "escalated", "unverified", "reduced", "absent", "unchanged", "moved"],
+      "propertyNames": {"enum": ["before", "after", "new", "escalated", "unverified", "reduced", "absent", "unchanged", "moved"]},
+      "additionalProperties": {"$ref": "#/$defs/count"}
+    },
+    "severity": {
+      "type": "object",
+      "required": ["before", "after"],
+      "additionalProperties": false,
+      "properties": {
+        "before": {"$ref": "#/$defs/distribution"},
+        "after": {"$ref": "#/$defs/distribution"}
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["complete", "reasons", "missing_files", "incomplete_before", "incomplete_after"],
+      "properties": {
+        "complete": {"type": "boolean"},
+        "reasons": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+        "missing_files": {"$ref": "#/$defs/count"},
+        "incomplete_before": {"$ref": "#/$defs/count"},
+        "incomplete_after": {"$ref": "#/$defs/count"},
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "before", "after"],
+            "properties": {
+              "path": {"type": "string"},
+              "before": {"type": ["string", "null"]},
+              "after": {"type": ["string", "null"]}
+            }
+          }
+        }
+      }
+    },
+    "gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["threshold", "decision", "matches", "exit_code"],
+      "properties": {
+        "threshold": {"anyOf": [{"$ref": "#/$defs/level"}, {"type": "null"}]},
+        "decision": {"enum": ["pass", "fail", "off", "blocked"]},
+        "matches": {"$ref": "#/$defs/count"},
+        "exit_code": {"enum": [0, 11, 12]}
+      }
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["status", "triggers_gate", "path", "rule", "before", "after"],
+        "properties": {
+          "status": {"enum": ["new", "escalated", "reduced", "unchanged", "unverified", "absent"]},
+          "triggers_gate": {"type": "boolean"},
+          "path": {"type": "string", "minLength": 1},
+          "rule": {"type": "string", "minLength": 1},
+          "before": {"$ref": "#/$defs/position"},
+          "after": {"$ref": "#/$defs/position"}
+        }
+      }
+    }
+  },
+  "if": {"properties": {"summary_only": {"const": true}}},
+  "then": {"properties": {"changes": false, "coverage": {"properties": {"files": false}}}},
+  "else": {"required": ["changes"], "properties": {"coverage": {"required": ["files"]}}},
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "level": {"enum": ["critical", "high", "medium", "low", "info"]},
+    "distribution": {
+      "type": "object",
+      "required": ["critical", "high", "medium", "low", "info"],
+      "propertyNames": {"$ref": "#/$defs/level"},
+      "additionalProperties": {"$ref": "#/$defs/count"}
+    },
+    "position": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["line", "column", "severity"],
+      "properties": {
+        "line": {"$ref": "#/$defs/count"},
+        "column": {"$ref": "#/$defs/count"},
+        "severity": {"$ref": "#/$defs/level"}
+      }
+    }
+  }
+}

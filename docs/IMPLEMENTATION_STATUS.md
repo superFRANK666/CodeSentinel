@@ -36,6 +36,7 @@
 - Unified confidence scoring v1 (`ucs.v1`) with normalized `confidence_level` and structured rationale
 - Policy pack finding overlays via `policy_file` (category/rule gating + severity/confidence overrides)
 - Manifest-driven batch/portfolio scan orchestration (`batch-scan`) with deterministic aggregate decisioning
+- [Offline report comparison](report-review.md) for Python and Windows, including compact snapshots, aggregate-only output, HTML change filters and regression gates
 - Language roadmap, architecture direction, detection model, roadmap docs
 
 ## Not fully implementable in this package without source-level binary changes

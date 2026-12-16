@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("scan", "doctor", "config-validate", "spec-version", "rules-list", "rules-pin", "baseline-create", "batch-scan")]
+    [ValidateSet("scan", "doctor", "config-validate", "spec-version", "rules-list", "rules-pin", "baseline-create", "batch-scan", "compare")]
     [string]$Command = "scan",
     [Parameter(Position = 1)]
     [string]$Target = ".",
@@ -54,7 +54,10 @@ param(
     [string]$DependencyAdvisoryFile,
     [string]$DependencyPolicyFile,
     [int]$DependencyMaxFileBytes = -1,
-    [string]$RulesetVersion = "core-2.0.0"
+    [string]$RulesetVersion = "core-2.0.0",
+    [string]$BeforeRoot,
+    [string]$AfterRoot,
+    [switch]$SummaryOnly
 )
 
 Set-StrictMode -Version Latest
@@ -4048,7 +4051,50 @@ function Baseline-Create([string]$Source, [string]$Out) {
     exit $ExitCodes.Success
 }
 
+# Saved reports do not need scan configuration, scope resolution or an API key.
+function Compare-Reports {
+    $fmt = if ($ErrorFormat) { $ErrorFormat } else { "text" }
+    function Stop-Comparison([string]$message, [int]$code) {
+        if ($fmt -eq "json") {
+            New-Err "COMPARISON_FAILED" $message | ConvertTo-Json -Depth 5 | Write-Output
+        } else {
+            [Console]::Error.WriteLine($message)
+        }
+        exit $code
+    }
+    $allowed = @("Command", "Target", "DiffFrom", "Format", "Output", "FailOn", "BeforeRoot", "AfterRoot", "SummaryOnly", "ErrorFormat")
+    if (-not $DiffFrom -or -not $Script:InputBound.ContainsKey("Target") -or
+        ($Format -and $Format -notin @("console", "json", "markdown", "html")) -or
+        ($FailOn -and -not $SeverityOrder.ContainsKey($FailOn)) -or
+        @($Script:InputBound.Keys | Where-Object { $_ -notin $allowed }).Count) {
+        Stop-Comparison "Usage: codesentinel.cmd compare CURRENT -DiffFrom PREVIOUS [-Format console|json|markdown|html] [-Output PATH] [-FailOn LEVEL] [-BeforeRoot PATH] [-AfterRoot PATH] [-SummaryOnly]" $ExitCodes.UsageError
+    }
+    $exe = Join-Path $PSScriptRoot "CodeSentinel.exe"
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+        Stop-Comparison "CodeSentinel.exe not found." $ExitCodes.DependencyError
+    }
+    $options = @("compare")
+    if ($Format) { $options += "--format=$($Format.ToLowerInvariant())" }
+    if ($FailOn) { $options += "--fail-on-new=$($FailOn.ToLowerInvariant())" }
+    if ($Output) { $options += "--output=$Output" }
+    if ($BeforeRoot) { $options += "--before-root=$BeforeRoot" }
+    if ($AfterRoot) { $options += "--after-root=$AfterRoot" }
+    if ($SummaryOnly) { $options += "--summary-only" }
+    $options += @("--", $DiffFrom, $Target)
+    $PSNativeCommandUseErrorActionPreference = $false
+    $messages = [System.Collections.Generic.List[string]]::new()
+    & $exe @options 2>&1 | ForEach-Object {
+        if ($_ -is [System.Management.Automation.ErrorRecord]) { $messages.Add($_.ToString()) }
+        else { Write-Output $_ }
+    }
+    $code = $LASTEXITCODE
+    if ($code -in @(0, 11, 12)) { exit $code }
+    if ($code -eq 2) { Stop-Comparison ($messages -join [Environment]::NewLine) $ExitCodes.UsageError }
+    Stop-Comparison ($messages -join [Environment]::NewLine) $ExitCodes.RuntimeError
+}
+
 try {
+    if ($Command -eq "compare") { Compare-Reports }
     if ($Command -eq "spec-version") { Write-Output $SpecVersion; exit $ExitCodes.Success }
     $cfg = Effective-Config
     $cfg = Apply-PolicyConfig $cfg

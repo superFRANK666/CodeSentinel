@@ -16,7 +16,6 @@ from typing import List, Optional, Dict, Any
 import hashlib
 import time
 from contextlib import redirect_stdout
-from tempfile import NamedTemporaryFile
 
 from src.core.container import get_container, initialize_container, cleanup_container
 from src.core.interfaces import (
@@ -24,6 +23,7 @@ from src.core.interfaces import (
     IProgressReporter, IErrorHandler, SeverityLevel, AppConfig, AnalysisResult
 )
 from src.infrastructure.progress_reporter import ProgressReporterFactory
+from src.infrastructure.report_output import report_target
 from src.application.report_generators import ReportGeneratorFactory
 logger = logging.getLogger(__name__)
 
@@ -111,6 +111,9 @@ class SecurityAuditCLI:
   %(prog)s test.py --analyzer local          # 使用本地分析器
   %(prog)s src/ --analyzer multi_language    # 使用多语言分析器
   %(prog)s src/ --progress --verbose         # 显示进度和详细信息
+  %(prog)s src/ -f snapshot -o reports/before.json  # 保存精简快照
+  %(prog)s compare before.json after.json -f html -o changes.html
+  %(prog)s compare --help                    # 离线对比与 CI 门槛
             """
         )
 
@@ -130,7 +133,7 @@ class SecurityAuditCLI:
 
         parser.add_argument(
             '-f', '--format',
-            choices=['console', 'markdown', 'json', 'html', 'xml'],
+            choices=ReportGeneratorFactory.get_supported_formats(),
             default='console',
             help='输出格式（默认：console）'
         )
@@ -397,7 +400,17 @@ class SecurityAuditCLI:
             if self.progress_reporter:
                 self.progress_reporter.finish_progress()
         report = self._build_analysis_results(results, files, args)
-        report["scan_summary"].update(scan_time=round(time.perf_counter() - started, 6), cache_hits=hits)
+        report["scan_summary"].update(
+            scan_time=round(time.perf_counter() - started, 6), cache_hits=hits,
+            minimum_severity=severity.value,
+        )
+        if args.format in ("snapshot", "json"):
+            root = Path.cwd()
+            if len(args.paths) == 1:
+                target = Path(args.paths[0]).resolve()
+                if not target.is_relative_to(root):
+                    root = target if target.is_dir() else target.parent
+            report["scan_summary"]["project_root"] = root
         return report
 
     @staticmethod
@@ -452,20 +465,13 @@ class SecurityAuditCLI:
             generator.generate_report(results)
             return
         target = Path(args.output)
-        if any(target.resolve() == Path(item.file_path).resolve() for item in results["file_results"]):
-            raise ValueError("报告不能覆盖输入文件")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile(dir=target.parent, delete=False) as temp:
-            temporary = Path(temp.name)
-        try:
+        inputs = (Path(item.file_path) for item in results["file_results"])
+        with report_target(target, inputs) as temporary:
             if args.format == "console":
                 with temporary.open("w", encoding="utf-8") as stream, redirect_stdout(stream):
                     generator.generate_report(results)
             else:
                 generator.generate_report(results, str(temporary))
-            temporary.replace(target)
-        finally:
-            temporary.unlink(missing_ok=True)
         logger.info("报告已保存到 %s", target)
 
     async def _clear_cache(self) -> None:
@@ -505,11 +511,13 @@ class SecurityAuditCLI:
                 print("3. ⚙️  配置设置")
                 print("4. 📊 查看配置状态")
                 print("5. ❓ 使用示例")
+                print("6. 📌 保存本地扫描快照")
+                print("7. 📊 对比两次扫描报告")
                 print("0. 🚪 退出程序")
                 print("="*60)
 
                 try:
-                    choice = input("\n请选择操作 (0-5): ").strip()
+                    choice = input("\n请选择操作 (0-7): ").strip()
 
                     if choice == "0":
                         print("\n👋 感谢使用 CodeSentinel！")
@@ -530,8 +538,14 @@ class SecurityAuditCLI:
                     elif choice == "5":
                         await self._show_examples()
 
+                    elif choice == "6":
+                        await self._interactive_snapshot()
+
+                    elif choice == "7":
+                        self._interactive_review()
+
                     else:
-                        print("\n❌ 无效选择，请输入 0-5 之间的数字")
+                        print("\n❌ 无效选择，请输入 0-7 之间的数字")
 
                 except KeyboardInterrupt:
                     print("\n\n👋 用户中断，退出程序")
@@ -543,6 +557,70 @@ class SecurityAuditCLI:
         except Exception as e:
             print(f"\n❌ 交互式界面错误: {e}")
             return False
+
+    @staticmethod
+    def _prompt_path(prompt: str, suffix: str = "") -> Optional[Path]:
+        value = input(prompt).strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        if not value:
+            return None
+        path = Path(value).expanduser()
+        if suffix:
+            if not path.suffix:
+                path = path.with_suffix(suffix)
+            if path.exists() or path.is_symlink():
+                print("文件已存在，请使用新的输出文件名。")
+                return None
+        return path
+
+    async def _interactive_snapshot(self) -> None:
+        print("\n本地扫描，不使用缓存。快照保留相对路径、规则和匹配摘要。留空返回菜单。")
+        try:
+            source = self._prompt_path("要扫描的文件或目录 > ")
+            if not source:
+                return
+            target = self._prompt_path("新快照文件 (.json) > ", ".json")
+            if not target:
+                return
+            args = self._create_argument_parser().parse_args(
+                ["-f", "snapshot", "--no-cache", f"--output={target}", "--", str(source)]
+            )
+            if await self.run_analysis(args):
+                print(f"已保存快照 {target}")
+            elif target.is_file():
+                print(f"扫描不完整，已保留部分结果 {target}")
+            else:
+                print("未生成快照，请检查输入路径和设置。")
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"无法生成快照。{exc}")
+
+    def _interactive_review(self) -> None:
+        from src.application.review.diff import compare
+        from src.application.review.inputs import read_report
+        from src.application.review.render import render
+
+        print("\n选择两次扫描的 JSON 或精简快照。留空返回菜单。")
+        try:
+            before = self._prompt_path("上次报告 > ")
+            if not before:
+                return
+            after = self._prompt_path("本次报告 > ")
+            if not after:
+                return
+            review = compare(read_report(before), read_report(after))
+            summary = review["summary"]
+            print(f"上次 {summary['before']} 项 → 本次 {summary['after']} 项，"
+                  f"新增 {summary['new']} 项，级别上升 {summary['escalated']} 项。")
+            if not review["coverage"]["complete"]:
+                print("对比受限，请查看报告中的覆盖说明。")
+            target = self._prompt_path("另存为 HTML 文件，留空跳过 > ", ".html")
+            if target:
+                with report_target(target, [before, after]) as temporary:
+                    temporary.write_text(render(review, "html"), encoding="utf-8")
+                print(f"已保存对比报告 {target}")
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"无法对比报告。{exc}")
 
     async def _interactive_analysis(self):
         """交互式分析界面"""
@@ -656,7 +734,8 @@ class SecurityAuditCLI:
   --progress          显示进度条
   --verbose           显示详细输出
   --output FILE       指定输出文件
-  --format FORMAT     输出格式 (console, html, json, xml)
+  --format FORMAT     输出格式 (console, html, json, markdown, xml, snapshot)
+  compare A B         离线对比两份报告或快照，用 compare --help 查看参数
 
 💡 使用示例:
   分析单个文件:        script.py
@@ -708,6 +787,8 @@ class SecurityAuditCLI:
   CodeSentinel.exe . --format html --output report.html        # 生成HTML报告
   CodeSentinel.exe . --format json --output result.json  # JSON报告
   CodeSentinel.exe . --format xml --output security.xml      # XML报告
+  CodeSentinel.exe . -f snapshot -o today.json               # 精简快照
+  CodeSentinel.exe compare last.json today.json -f html -o changes.html
 
 🔸 高级选项:
   CodeSentinel.exe . --severity high --progress  # 只显示高危漏洞+进度
@@ -760,16 +841,19 @@ async def run_cli() -> int:
 
 
 def main() -> int:
-    try:
-        from dotenv import load_dotenv
-    except ImportError:
-        pass
-    else:
-        load_dotenv(Path.cwd() / ".env")
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
+        if sys.argv[1:2] == ["compare"]:
+            from src.application.review.cli import compare_cli
+            return compare_cli(sys.argv[2:])
+        try:
+            from dotenv import load_dotenv
+        except ImportError:
+            pass
+        else:
+            load_dotenv(Path.cwd() / ".env")
         return asyncio.run(run_cli())
     except KeyboardInterrupt:
         return 130

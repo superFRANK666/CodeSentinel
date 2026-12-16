@@ -7,6 +7,7 @@
 
 import json
 from html import escape
+from pathlib import Path
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -547,6 +548,20 @@ class MarkdownReportGenerator(BaseReportGenerator):
 """
 
 
+class SnapshotReportGenerator(IReportGenerator):
+    """用于离线对比的精简快照，省略源码片段和描述。"""
+
+    def generate_report(self, results: Dict[str, Any], output_path: Optional[str] = None) -> None:
+        from .review.inputs import snapshot_document
+
+        document = snapshot_document(results)
+        if output_path:
+            with open(output_path, "w", encoding="utf-8") as stream:
+                json.dump(document, stream, ensure_ascii=False, separators=(",", ":"))
+        else:
+            print(json.dumps(document, ensure_ascii=False, separators=(",", ":")))
+
+
 class JsonReportGenerator(BaseReportGenerator):
     """JSON报告生成器"""
 
@@ -580,6 +595,7 @@ class JsonReportGenerator(BaseReportGenerator):
                     "analysis_engine", "hybrid"
                 ),
                 "scan_duration": stats["scan_time"],
+                "minimum_severity": results.get("scan_summary", {}).get("minimum_severity", "low"),
             },
             "summary": {
                 "total_files": stats["total_files"],
@@ -592,7 +608,11 @@ class JsonReportGenerator(BaseReportGenerator):
                 "top_vulnerability_types": stats["top_vulnerability_types"],
             },
             "results": [
-                self._standardize_file_result(result, results.get("scan_summary", {}).get("analysis_engine", "hybrid")) for result in file_results
+                self._standardize_file_result(
+                    result, results.get("scan_summary", {}).get("analysis_engine", "hybrid"),
+                    results.get("scan_summary", {}).get("project_root"),
+                )
+                for result in file_results
             ],
             "recommendations": self._extract_all_recommendations(results),
             "statistics": {
@@ -606,10 +626,18 @@ class JsonReportGenerator(BaseReportGenerator):
             },
         }
 
-    def _standardize_file_result(self, file_result: AnalysisResult, engine: str) -> Dict[str, Any]:
-        """标准化单个文件结果"""
+    def _standardize_file_result(
+        self, file_result: AnalysisResult, engine: str, project_root: Optional[Path] = None
+    ) -> Dict[str, Any]:
+        """Keep original paths for consumers and portable identities for offline review."""
+        path = Path(file_result.file_path)
+        location = {"file_path": file_result.file_path}
+        if project_root and (path.is_absolute() or ".." in path.parts):
+            resolved = path.resolve()
+            if resolved.is_relative_to(project_root):
+                location["project_path"] = resolved.relative_to(project_root).as_posix()
         return {
-            "file_path": file_result.file_path,
+            **location,
             "file_size": file_result.file_size,
             "analysis_status": file_result.analysis_status,
             "security_score": file_result.security_score,
@@ -1161,6 +1189,8 @@ class ReportGeneratorFactory:
             return ConsoleReportGenerator(**kwargs)
         elif generator_type == "markdown":
             return MarkdownReportGenerator(**kwargs)
+        elif generator_type == "snapshot":
+            return SnapshotReportGenerator(**kwargs)
         elif generator_type == "json":
             return JsonReportGenerator(**kwargs)
         elif generator_type == "html":
@@ -1173,7 +1203,7 @@ class ReportGeneratorFactory:
     @staticmethod
     def get_supported_formats() -> List[str]:
         """获取支持的报告格式"""
-        return ["console", "markdown", "json", "html", "xml"]
+        return ["console", "markdown", "json", "html", "xml", "snapshot"]
 
     @staticmethod
     def get_format_info(format_type: str) -> Dict[str, Any]:
@@ -1198,6 +1228,11 @@ class ReportGeneratorFactory:
                 "description": "HTML格式，适合网页查看",
                 "file_extension": ".html",
                 "use_case": "生成交互式报告",
+            },
+            "snapshot": {
+                "description": "适用于离线对比的精简 JSON 快照",
+                "file_extension": ".json",
+                "use_case": "保留扫描记录与比较变化",
             },
             "xml": {
                 "description": "XML格式，适合企业集成",

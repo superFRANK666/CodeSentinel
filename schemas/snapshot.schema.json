@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://codesentinel.local/schemas/snapshot.schema.json",
+  "title": "CodeSentinel scan snapshot v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "analysis_engine", "minimum_severity", "total_files", "total_findings", "files"],
+  "properties": {
+    "schema": {"const": "codesentinel.snapshot.v1"},
+    "analysis_engine": {"enum": ["multi_language", "local", "ai", "hybrid"]},
+    "minimum_severity": {"$ref": "#/$defs/level"},
+    "total_files": {"$ref": "#/$defs/count"},
+    "total_findings": {"$ref": "#/$defs/count"},
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "status", "findings"],
+        "properties": {
+          "path": {"type": "string", "minLength": 1, "maxLength": 4096},
+          "status": {"enum": ["completed", "partial", "failed", "error", "unsupported", "skipped"]},
+          "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+    "level": {"enum": ["critical", "high", "medium", "low", "info"]},
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule", "severity", "line"],
+      "properties": {
+        "rule": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "severity": {"$ref": "#/$defs/level"},
+        "line": {"$ref": "#/$defs/count", "description": "One-based line or zero if unknown."},
+        "anchor": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    }
+  }
+}

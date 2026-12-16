@@ -2,6 +2,12 @@
 
 All notable changes to CodeSentinel will be documented in this file.
 
+## Unreleased
+
+- Added offline comparison for saved Python and Windows reports, with HTML filters, Markdown summaries, JSON and console output.
+- Added compact v1 scan snapshots and an optional CI gate for new and escalated findings. Missing coverage takes precedence over a passing gate.
+- Included synthetic examples, JSON schemas, browser checks and resource-limited comparison tests.
+
 ## [2.0.0] - 2026-03-26
 
 ### Added

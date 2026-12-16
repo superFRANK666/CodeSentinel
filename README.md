@@ -21,6 +21,16 @@ CodeSentinel scans your codebase for security vulnerabilities, hardcoded secrets
 
 With Python 3.10+ in a virtual environment, run `python -m pip install .` followed by `codesentinel src --format html --output reports/audit.html`. The Python CLI runs locally by default. See the [Python CLI guide](docs/python-cli.md) for optional JS/TS dependencies, privacy settings and exit codes.
 
+## Review two saved scans offline
+
+Compare Python JSON reports, compact snapshots or two Windows wrapper reports. Filter the self-contained HTML by change, file and severity, or fail CI only on new or escalated findings. A missing or incomplete scan never counts as a confirmed fix.
+
+```sh
+codesentinel compare examples/review/before.json examples/review/after.json -f html -o reports/changes.html
+```
+
+To save your own pair, run `codesentinel src --no-cache -f snapshot -o reports/before.json` and repeat after editing with `reports/after.json`. Add `--summary-only` to the comparison to omit names and paths. The [review guide](docs/report-review.md) covers the CI threshold, limitations, privacy and Windows syntax.
+
 ## Quick Start with the Windows release (PowerShell 7+)
 
 ```powershell
@@ -87,6 +97,7 @@ The wrapper enforces all CLI contracts (exit codes, output schemas, scope filter
 | `rules-pin` | Pin ruleset version |
 | `baseline-create` | Generate baseline from scan report |
 | `batch-scan` | Run portfolio scan from manifest |
+| `compare CURRENT -DiffFrom PREVIOUS` | Review two saved reports offline using a matching executable |
 
 ## Output Formats
 
@@ -178,6 +189,8 @@ Machine-readable JSON schemas for all data contracts are in the `schemas/` direc
 - `scan-index.schema.json` — Incremental scan cache
 - `batch-manifest.schema.json` — Portfolio manifest
 - `portfolio-report.schema.json` — Batch scan aggregation
+- `snapshot.schema.json` — Compact scan record for offline review
+- `compare.schema.json` — Comparison and CI decision
 
 ## System Requirements
 

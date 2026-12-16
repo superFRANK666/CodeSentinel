@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-$script_hash'; base-uri 'none'; form-action 'none'">
+<title>扫描对比 · CodeSentinel</title>
+<style>
+:root{--ink:#15273e;--dim:#566779;--line:#dce4ec;--blue:#2455cb;--paper:#fff;--wash:#f3f6fa;--focus:#2256d4;--shadow:0 2px 3px #16385905;--radius:15px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--wash);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+[hidden],.enhance,html:not(.js) .live-table{display:none!important}
+.js .enhance:not([hidden]){display:flex!important}
+button,select,input{font:inherit;color:inherit}
+button,input[type=checkbox],select,summary{cursor:pointer}
+button:disabled{cursor:default;opacity:.45}
+:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+button,select,.search{border-radius:8px;background:var(--paper);border:1px solid #cdd7e2;min-height:38px;padding:7px 13px}
+button:enabled:hover,select:hover{border-color:var(--blue);color:var(--blue)}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.wrap{max-width:1152px;width:92%;margin:auto}
+header{border-bottom:1px solid var(--line);background:var(--paper)}
+header .wrap,header .brand,.head,.tools,.actions,.heading,nav,.buttons,button{display:flex;align-items:center}
+header .wrap,.head,.tools,nav{justify-content:space-between;gap:14px}
+header .wrap{height:66px}
+.brand{gap:10px;font-weight:700;font-size:19px;letter-spacing:-.5px}
+.brand svg{width:31px;height:34px;stroke-width:2.6}
+.actions,button,.heading,.buttons{gap:9px}
+.actions{color:var(--dim);gap:18px;font-size:13px}
+.actions span{display:flex;align-items:center;gap:7px}
+.actions button{color:var(--ink)}
+.head{margin:32px 0 20px;flex-wrap:wrap}
+h1,h2,p{margin:0}
+h1{font-size:28px;font-weight:700;letter-spacing:-.7px}
+h2{font-size:18px}
+.gate,.tag,.pill,.count{border-radius:6px;display:inline-flex;align-items:center;gap:7px;font-weight:600;font-size:13px;padding:5px 10px}
+.gate{border:1px solid color-mix(in srgb,currentColor 20%,transparent)}
+.pass,.down,.absent{--fg:#08745d;--bg:#e4f7ef}
+.fail,.up,.new{--fg:#b82a48;--bg:#ffeaf0}
+.blocked,.unverified{--fg:#86520d;--bg:#fff1ce}
+.escalated{--fg:#b63e16;--bg:#ffede3}
+.reduced{--fg:#2358b9;--bg:#e8f0ff}
+.off,.flat,.unchanged{--fg:#506179;--bg:#eef2f7}
+.gate,.pill,.tag{background:var(--bg);color:var(--fg)}
+.decision{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+#gate-filter{min-height:32px;font-size:13px;padding:5px 10px}
+#gate-filter[aria-pressed=true]{background:var(--blue);color:#fff;border-color:var(--blue)}
+.gate:before,.metric span:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--fg);flex:none}
+.card{border:1px solid var(--line);background:var(--paper);box-shadow:var(--shadow);border-radius:var(--radius)}
+.overview{display:grid;grid-template-columns:29% 1fr;align-items:center;padding:29px 34px;gap:26px}
+.stat{border-right:1px solid var(--line);padding-right:16px}
+.stat p,.bar-line,.legend,.move,.search,.tools label,nav,footer,.message{color:var(--dim)}
+.stat div{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-top:8px}
+.stat strong{font-size:44px;line-height:1.12;letter-spacing:-1px}
+.pill{font-size:12px}
+.bar-line{display:grid;grid-template-columns:32px 1fr minmax(28px,max-content);gap:10px;align-items:center;font-size:13px}
+.bar-line+.bar-line{margin-top:11px}
+.bar-line b{text-align:right;color:var(--ink)}
+.bar{height:14px;border-radius:4px;display:flex;overflow:hidden;background:var(--wash);gap:0}
+.bar i{height:100%;border-radius:0;box-shadow:inset -1px 0 #ffffff80}
+i{display:inline-block;width:9px;height:9px;border-radius:3px;flex:none}
+.critical{background:#922052}.high{background:#eb5861}.medium{background:#e8a334}.low{background:#23978c}.info{background:#8192ac}
+.legend{display:flex;flex-wrap:wrap;gap:7px 22px;margin:16px 0 0 42px;font-size:12px}
+.legend span,.legend b{display:inline-flex;align-items:center;gap:5px}
+.legend b{color:var(--ink);font-weight:500}
+.metrics{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border-top:1px solid var(--line);padding:12px}
+.metric{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:10px 20px;border:1px solid transparent;border-radius:10px;position:relative}
+.metric span{font-size:13px;color:var(--dim);display:flex;align-items:center;gap:7px}
+.metric b{font-size:25px;font-weight:650;line-height:1.3}
+.metric[aria-pressed=true],button.metric:hover{background:var(--bg);color:var(--fg);border-color:var(--fg)}
+.metric[aria-pressed=true] span{color:inherit}
+aside{background:#fff8e7;border:1px solid #ecc976;color:#7d500c;border-radius:10px;padding:15px 20px;margin-top:16px}
+details{margin-top:8px}aside li{overflow-wrap:anywhere}
+.list{margin-top:22px}
+.tools{padding:19px 24px;flex-wrap:wrap}
+.count{padding:1px 9px;background:#e9effe;color:var(--blue);border-radius:12px}
+.controls{align-items:center;gap:12px;flex-wrap:wrap}
+.controls button,.controls select,.controls label,nav button,nav{font-size:13px}
+.search{display:flex;align-items:center;padding:6px 10px;gap:7px}
+.search:focus-within{outline:2px solid var(--focus)}
+.search input{border:none;background:none;min-width:0;outline:none;width:196px}
+.search input::placeholder{color:#687888}
+.checkbox{display:flex;align-items:center;gap:6px}
+input[type=checkbox]{accent-color:var(--blue);width:16px;height:16px;margin:0}
+#reset{color:var(--blue);border:none;padding:6px}
+table{width:100%;border-collapse:collapse;table-layout:fixed;text-align:left}
+th,td{padding:15px 24px;border-top:1px solid #e5eaf1}
+th{font-weight:500;color:var(--dim);font-size:13px;background:#f8fafd;padding-top:10px;padding-bottom:10px}
+th:first-child{width:20%}th:nth-last-child(-n+2){width:19%}
+td{font-size:13px;vertical-align:middle}
+tr:hover td{background:#f8faff}
+td i{margin-right:6px}.line,.move{font-size:12px;margin-left:6px;color:var(--dim)}
+.tag{font-size:12px;white-space:nowrap;padding:4px 9px}
+.subject{overflow-wrap:anywhere}
+.subject bdi{display:block}
+.subject bdi:first-child{font-weight:600;font-size:14px}
+.subject bdi+bdi{font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--dim);margin-top:3px}
+.empty{color:var(--dim)}
+.move{display:inline-block;white-space:nowrap}
+nav{border-top:1px solid var(--line);padding:14px 24px;flex-wrap:wrap}
+.buttons{gap:8px}
+.message{padding:36px 12px;text-align:center}.message:empty{display:none}
+footer{display:flex;justify-content:space-between;gap:20px;margin:20px 0 36px;font-size:12px}
+footer span:last-child{white-space:nowrap}
+@media(max-width:975px){
+  .overview{grid-template-columns:24% 1fr;padding:24px}.stat strong{font-size:35px}
+  .metric{padding:10px}.legend{margin-left:0;gap:6px 15px}
+  .move{display:block;margin:4px 0 0}
+  .tools{padding:16px 18px}.controls{gap:9px}.search input{width:155px}
+  th,td{padding-left:16px;padding-right:12px}
+}
+@media(max-width:740px){
+  .wrap{width:93%}header .wrap{height:58px}.actions span{display:none}.brand{font-size:17px}
+  .head{margin:19px 0 13px;gap:10px}h1{font-size:23px}.gate{font-size:12px}
+  .overview{display:block;padding:17px}.stat{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:0;padding:0;margin-bottom:16px}
+  .stat div{margin:0;gap:12px}.stat strong{font-size:32px}.legend{gap:5px 16px}
+  .metrics{grid-template-columns:repeat(3,1fr);padding:6px}.metric{padding:9px 12px}.metric b{font-size:21px}
+  .metric span{font-size:12px;gap:5px}.bar-line+.bar-line{margin-top:7px}.list{margin-top:14px}
+  .tools{padding:14px 16px;display:block}.controls{margin-top:12px;gap:8px 12px}
+  .search{width:100%}.search input{width:100%;font-size:16px}
+  table,tbody{display:block}thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  tr{display:grid;grid-template-columns:1fr 1fr;gap:9px 6px;border-top:1px solid var(--line);padding:15px 16px}
+  td{padding:0;border:none;font-size:12px}td:first-child,.subject{grid-column:1/3}
+  tr:hover td{background:transparent}.move{display:inline;margin-left:6px}.line{margin-left:2px}
+  td:nth-child(3):before,td:nth-child(4):before{color:var(--dim);margin-right:7px}
+  td:nth-child(3):before{content:"上次"}td:nth-child(4):before{content:"本次"}
+  nav{padding:12px 16px}nav button{padding:6px 10px}footer{display:block}footer span{display:block;margin-top:8px}
+}
+@media print{
+  :root{--ink:#000;--dim:#333;--wash:white}
+  body{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .wrap{width:100%}.js .enhance:not([hidden]),.actions{display:none!important}
+  .head{margin-top:10px}.card{box-shadow:none}tr,header,.overview,.metrics{break-inside:avoid}
+  .metric{padding:6px}
+}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <div class="brand"><svg viewBox="0 0 32 36" aria-hidden="true"><path fill="#2554ca" stroke="none" d="M16 1 30 6v10c0 9-7 15-14 19C9 31 2 25 2 16V6z"/><path d="m12 12-5 5 5 5m8-10 5 5-5 5m-2-13-4 16" stroke="white"/></svg>CodeSentinel</div>
+  <div class="actions"><span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>离线报告</span>
+  <button type="button" id="print" class="enhance"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6m0 9h3V9H3v9h3m0-4h12v7H6z"/></svg>打印报告</button></div>
+</div></header>
+<main class="wrap">
+  <div class="head"><h1>扫描对比</h1><div class="decision"><span class="gate $decision">$gate</span>
+    <button type="button" id="gate-filter" class="enhance" $hide_gate_filter aria-pressed="false">只看触发项</button>
+  </div></div>
+  <section class="card" aria-label="变化概览">
+    <div class="overview">
+      <div class="stat"><p>本次发现总数</p><div><strong>$after</strong><span class="pill $trend">$delta</span></div></div>
+      <div aria-label="严重程度分布">$chart</div>
+    </div>
+    <div class="metrics" role="group" aria-label="按变化状态筛选">$cards</div>
+  </section>
+  $limits
+  <p class="message">$message</p>
+  <section class="list card" $hidden aria-label="变化明细">
+    <div class="tools">
+      <div class="heading"><h2>变化明细</h2><span class="count" id="total" aria-live="polite">$total</span></div>
+      <div class="controls enhance">
+        <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="query" type="search" aria-label="搜索规则或文件" placeholder="搜索规则或文件"></label>
+        <select id="level" aria-label="严重程度"><option value="">全部级别</option>$levels</select>
+        <label class="checkbox"><input type="checkbox" id="moved">位置变化 ($moved)</label>
+        <button type="button" id="reset">重置</button>
+      </div>
+    </div>
+    <table class="live-table" aria-label="规则与位置对比">
+      <thead><tr><th scope="col">变化状态</th><th scope="col">规则与文件</th><th scope="col">上次</th><th scope="col">本次</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <noscript><table aria-label="规则与位置对比">
+      <thead><tr><th scope="col">变化状态</th><th scope="col">规则与文件</th><th scope="col">上次</th><th scope="col">本次</th></tr></thead>
+      <tbody id="static-rows">$rows</tbody>
+    </table></noscript>
+    <p id="empty" class="message" hidden>没有匹配的条目。请调整筛选条件或重置。</p>
+    <nav class="enhance" aria-label="分页">
+      <span id="range"></span><div class="buttons"><button type="button" id="prev">上一页</button><button type="button" id="next">下一页</button></div>
+    </nav>
+  </section>
+  <footer><span>$note</span><span>CodeSentinel · 扫描对比</span></footer>
+</main>
+<script type="application/json" id="observations">$records</script>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const table = byId("rows"), query = byId("query"), level = byId("level"), moved = byId("moved");
+const cards = document.querySelectorAll("button[data-filter]");
+const states = new Map(Array.from(cards, el => [el.dataset.filter,el.querySelector("span").textContent]));
+const levels = new Map(Array.from(level.options, el => [el.value,el.textContent]));
+const all = JSON.parse(byId("observations").textContent);
+for (const item of all) {
+  item.search = (item.rule+" "+item.path).toLowerCase();
+  item.moved = item.before && item.after &&
+    (item.before.line !== item.after.line || item.before.column !== item.after.column);
+}
+function add(parent, type, text, className = "") {
+  const node = document.createElement(type);
+  node.className = className;
+  node.textContent = text;
+  parent.appendChild(node);
+  return node;
+}
+function position(row, pos) {
+  if (!pos) return add(row, "td", "—", "empty");
+  const cell = row.insertCell();
+  add(cell, "i", "", pos.severity);
+  cell.append(levels.get(pos.severity));
+  const line = (pos.line ? "L"+pos.line : "行号未知") + (pos.column > 1 ? ":"+pos.column : "");
+  add(cell, "span", line, "line");
+}
+function createRow(item) {
+  const row = document.createElement("tr");
+  row.dataset.trigger = item.triggers_gate ? "1" : "0";
+  const state = row.insertCell();
+  add(state, "span", states.get(item.status), "tag "+item.status);
+  if (item.moved) add(state, "span", "位置变化", "move");
+  const subject = row.insertCell();
+  subject.className = "subject";
+  add(subject, "bdi", item.rule);
+  add(subject, "bdi", item.path);
+  position(row, item.before);
+  position(row, item.after);
+  return row;
+}
+const size = 25;
+const gateFilter = byId("gate-filter");
+let state = "", start = 0, filtered = all, triggered = false;
+function show(printing = false) {
+  const end = Math.min(start + size, filtered.length);
+  const list = printing ? filtered : filtered.slice(start, end);
+  const fragment = document.createDocumentFragment();
+  for (const item of list) fragment.appendChild(createRow(item));
+  table.replaceChildren(fragment);
+  byId("total").textContent = filtered.length === all.length ? all.length : filtered.length+" / "+all.length;
+  byId("empty").hidden = !!filtered.length;
+  byId("prev").disabled = start === 0;
+  byId("next").disabled = end === filtered.length;
+  byId("range").textContent = filtered.length ? (start+1)+"–"+end+" / "+filtered.length+" 项" : "0 项";
+}
+function filter() {
+  const text = query.value.trim().toLowerCase();
+  start = 0;
+  filtered = all.filter(item => {
+    const severity = (item.after || item.before).severity;
+    return (!state || state === item.status) && (!level.value || level.value === severity) &&
+      (!moved.checked || item.moved) && (!triggered || item.triggers_gate) && item.search.includes(text);
+  });
+  gateFilter.setAttribute("aria-pressed", String(triggered));
+  gateFilter.textContent = triggered ? "显示全部" : "只看触发项";
+  for (const card of cards) card.setAttribute("aria-pressed", String(card.dataset.filter === state));
+  show();
+}
+for (const card of cards) card.onclick = () => { state = state === card.dataset.filter ? "" : card.dataset.filter; filter(); };
+query.oninput = level.onchange = moved.onchange = filter;
+function reset(gateOnly) {
+  query.value = level.value = state = "";
+  moved.checked = false;
+  triggered = gateOnly;
+  filter();
+}
+gateFilter.onclick = () => reset(!triggered);
+byId("reset").onclick = () => reset(false);
+byId("prev").onclick = () => { start -= size; show(); };
+byId("next").onclick = () => { start += size; show(); };
+byId("print").onclick = () => window.print();
+window.onbeforeprint = () => show(true);
+window.onafterprint = () => show(false);
+filter();
+document.documentElement.classList.add("js");
+</script>
+</body>
+</html>

@@ -11,6 +11,10 @@ codesentinel --clear-cache
 
 The installed command and `python main.py` share the same parser. Run either without paths in a terminal to open the interactive menu. The Windows distribution adds a separate PowerShell 7 wrapper with policy decisions, SARIF, baselines and portfolio reports. It still needs the release executable.
 
+## Offline review
+
+Use `codesentinel src --no-cache -f snapshot -o reports/before.json` to capture a compact scan. Save a second snapshot after editing and run `codesentinel compare reports/before.json reports/after.json -f html -o reports/changes.html`. The [review guide](report-review.md) explains supported inputs, `--fail-on-new`, aggregate-only output and comparison exit codes 11 and 12.
+
 ## Interpreting results
 
 - Python exits with 0 on a completed scan, even with findings, 1 on an incomplete scan or runtime error, 2 on invalid arguments and 130 on interruption. Use the Windows wrapper for policy exit codes.
