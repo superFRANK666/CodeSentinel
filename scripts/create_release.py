@@ -20,7 +20,7 @@ EXE = "CodeSentinel.exe"
 REQUIRED = (
     "codesentinel.cmd", "codesentinel.ps1", "quick_start.bat", "codesentinel.config.json",
     "codesentinel.rules.lock.json", "README.md", "README.zh-CN.md", "INSTALLATION.md",
-    "RELEASE_NOTES.md", "LICENSE", ".env.example", "config/default.json",
+    "src/application/review/theme.css", "RELEASE_NOTES.md", "LICENSE", ".env.example", "config/default.json",
     "examples/review/before.json", "examples/review/after.json",
 )
 
@@ -82,7 +82,7 @@ def package(signed=False):
     ).decode().strip("\0").split("\0")
     for name in [*REQUIRED, *tracked]:
         source = ROOT / name
-        if source.is_symlink() or source.suffix.lower() not in {".md", ".json", ".cmd", ".ps1", ".bat", ".example", ""}:
+        if source.is_symlink() or source.suffix.lower() not in {".css", ".md", ".json", ".cmd", ".ps1", ".bat", ".example", ""}:
             raise SystemExit(f"Unexpected package input: {name}")
         dest = PAYLOAD / name
         dest.parent.mkdir(parents=True, exist_ok=True)

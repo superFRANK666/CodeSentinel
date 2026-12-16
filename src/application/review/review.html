@@ -6,15 +6,11 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-$script_hash'; base-uri 'none'; form-action 'none'">
 <title>扫描对比 · CodeSentinel</title>
 <style>
-:root{--ink:#15273e;--dim:#566779;--line:#dce4ec;--blue:#2455cb;--paper:#fff;--wash:#f3f6fa;--focus:#2256d4;--shadow:0 2px 3px #16385905;--radius:15px}
-*{box-sizing:border-box}
-body{margin:0;background:var(--wash);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+$theme
 [hidden],.enhance,html:not(.js) .live-table{display:none!important}
 .js .enhance:not([hidden]){display:flex!important}
-button,select,input{font:inherit;color:inherit}
 button,input[type=checkbox],select,summary{cursor:pointer}
 button:disabled{cursor:default;opacity:.45}
-:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 button,select,.search{border-radius:8px;background:var(--paper);border:1px solid #cdd7e2;min-height:38px;padding:7px 13px}
 button:enabled:hover,select:hover{border-color:var(--blue);color:var(--blue)}
 svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
@@ -246,20 +242,20 @@ function filter() {
       (!moved.checked || item.moved) && (!triggered || item.triggers_gate) && item.search.includes(text);
   });
   gateFilter.setAttribute("aria-pressed", String(triggered));
-  gateFilter.textContent = triggered ? "显示全部" : "只看触发项";
+  gateFilter.textContent = triggered ? "取消触发筛选" : "只看触发项";
   for (const card of cards) card.setAttribute("aria-pressed", String(card.dataset.filter === state));
   show();
 }
 for (const card of cards) card.onclick = () => { state = state === card.dataset.filter ? "" : card.dataset.filter; filter(); };
 query.oninput = level.onchange = moved.onchange = filter;
-function reset(gateOnly) {
+function reset() {
   query.value = level.value = state = "";
   moved.checked = false;
-  triggered = gateOnly;
+  triggered = false;
   filter();
 }
-gateFilter.onclick = () => reset(!triggered);
-byId("reset").onclick = () => reset(false);
+gateFilter.onclick = () => { triggered = !triggered; filter(); };
+byId("reset").onclick = reset;
 byId("prev").onclick = () => { start -= size; show(); };
 byId("next").onclick = () => { start += size; show(); };
 byId("print").onclick = () => window.print();

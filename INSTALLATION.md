@@ -1,19 +1,19 @@
-# CodeSentinel v2.1.1-rc.1 — Installation Guide
+# CodeSentinel v2.2.0-rc.1 — Installation Guide
 
 ## Choose a Windows x64 download
 
-Download from [GitHub Releases](https://github.com/superFRANK666/CodeSentinel/releases/tag/v2.1.1-rc.1).
+Use the windows-release artifact from a successful [CI build](https://github.com/superFRANK666/CodeSentinel/actions/workflows/ci.yml) for this checkout. The stable release does not include the desktop yet.
 
-- **CodeSentinel-Setup-x64-v2.1.1-rc.1.exe** installs the full package for your account. Launch from Start or open `%LOCALAPPDATA%\Programs\CodeSentinel`. Remove it from Installed apps. Configuration, caches and personal reports can remain in the folder.
-- **CodeSentinel-Windows-v2.1.1-rc.1.zip** is portable. Extract the entire archive before opening the EXE.
+- **CodeSentinel-Setup-x64-v2.2.0-rc.1.exe** installs the full package for your account. Launch from Start or open `%LOCALAPPDATA%\Programs\CodeSentinel Preview`. Remove it from Installed apps. Configuration, caches and personal reports can remain in the folder.
+- **CodeSentinel-Windows-v2.2.0-rc.1.zip** is portable. Extract the entire archive before opening the EXE.
 - **CodeSentinel.exe** runs the core CLI and interactive menu without Python. Choose Setup or ZIP for CMD, PowerShell, rules and examples.
 
-Compare the downloaded file's SHA-256 with the matching entry in the release's `checksums.txt`. The v2.1.1-rc.1 preview has GitHub build provenance and no Windows Authenticode signature. Windows may show Unknown publisher. See RELEASE_NOTES.md for verification commands. Use a trusted working directory. The EXE reports 2.1.1-rc.1 with `--version` and the wrapper reports protocol 2.0.0 with `spec-version`.
+Compare the downloaded file's SHA-256 with the matching entry in the release's `checksums.txt`. The v2.2.0-rc.1 preview has GitHub build provenance and no Windows Authenticode signature. Windows may show Unknown publisher. See RELEASE_NOTES.md for verification commands. Use a trusted working directory. The EXE reports 2.2.0-rc.1 with `--version` and the wrapper reports protocol 2.0.0 with `spec-version`.
 
 ## Package Contents
 
 - `CodeSentinel.exe` — Core analysis binary (Windows x86-64)
-- `codesentinel.ps1` — Contracted wrapper CLI (recommended entry point)
+- `codesentinel.ps1` — PowerShell wrapper for automation
 - `codesentinel.cmd` — Wrapper launcher (works from CMD and PowerShell)
 - `quick_start.bat` — Interactive quick-start script
 - `.env.example` — Environment variable configuration template
@@ -33,7 +33,11 @@ Compare the downloaded file's SHA-256 with the matching entry in the release's `
 
 ## Quick Start
 
-### Method 1: Wrapper CLI (Recommended)
+### Desktop (recommended)
+
+Use the Start menu or run `CodeSentinel.exe --gui`. The EXE includes Tk. The command-line-only workflow below still works. See [desktop storage and privacy](docs/python-cli.md).
+
+### PowerShell wrapper for CI
 
 1. **Extract the release archive** to your preferred directory
 2. **Open PowerShell** and navigate to the extracted directory
@@ -51,10 +55,10 @@ Compare the downloaded file's SHA-256 with the matching entry in the release's `
 .\codesentinel.cmd scan . -Format json -Output report.json
 ```
 
-### Method 2: Quick Start Script
+### Compatibility launcher
 
 1. **Double-click `quick_start.bat`**
-2. Use the native interactive menu. Options 6 and 7 save and compare snapshots.
+2. The desktop opens. Use 报告中心 to compare scans.
 3. **Or pass arguments directly:** `quick_start.bat scan . -Format json -Output report.json`
 
 ## Configuration
@@ -110,7 +114,7 @@ Analyzer mode is controlled via the CLI: `-AnalyzerMode local-only|ai-only|hybri
 
 ### Interactive Mode
 
-Run `CodeSentinel.exe` directly for the native text-based interactive menu.
+Run `CodeSentinel.exe` without arguments in a terminal for the native text-based interactive menu.
 
 ## Integrity Verification
 
@@ -134,7 +138,7 @@ Compare the output against the SHA256 value in `checksums.txt`.
 - Check status of `CodeSentinel.exe`, `node`, `eslint`, `OPENAI_API_KEY`
 
 **AI analysis not working**
-- Verify API key in `.env` file
+- For the desktop, set OPENAI_API_KEY in the environment before starting. For CLI runs check the working directory’s .env file.
 - Check network connectivity
 - Use `-AnalyzerMode local-only` as fallback
 

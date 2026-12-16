@@ -1,8 +1,12 @@
-# CodeSentinel v2.1.0
+# CodeSentinel
+
+**Stable v2.1.0**
 
 [Windows x64 Setup](https://github.com/superFRANK666/CodeSentinel/releases/download/v2.1.0/CodeSentinel-Setup-x64-v2.1.0.exe) · [ZIP](https://github.com/superFRANK666/CodeSentinel/releases/download/v2.1.0/CodeSentinel-Windows-v2.1.0.zip) · [SHA-256](https://github.com/superFRANK666/CodeSentinel/releases/download/v2.1.0/checksums.txt)
 
-**Windows-first code security analysis CLI** — deterministic, CI-ready, with optional AI-assisted analysis.
+## Desktop preview · 2.2.0-rc.1
+
+The checkout adds a Chinese-language desktop alongside the CLI. With Python 3.10+ and Tk, run `python -m pip install .` and `codesentinel --gui`. On Windows, use the Start menu shortcut from the new build. The stable downloads above predate this interface. See [first scan](examples/getting-started.md).
 
 CodeSentinel scans your codebase for security vulnerabilities, hardcoded secrets, and dependency risks. It outputs normalized, machine-readable reports in multiple formats with deterministic exit codes designed for CI/CD integration.
 

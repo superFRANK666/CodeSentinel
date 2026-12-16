@@ -165,6 +165,7 @@ def _html(review: dict[str, Any]) -> str:
         for key in STATES
     )
     return Template(template).substitute(
+        theme=files(__package__).joinpath("theme.css").read_text(encoding="utf-8"),
         script_hash=script_hash,
         decision=gate["decision"],
         gate=_gate_text(gate),

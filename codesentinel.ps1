@@ -66,7 +66,7 @@ $Script:InputBound = @{} + $PSBoundParameters
 
 $SpecVersion = "2.0.0"
 $ReportVersion = "2.0.0"
-$WrapperVersion = "2.1.1-rc.1"
+$WrapperVersion = "2.2.0-rc.1"
 $SeverityOrder = @{ critical = 5; high = 4; medium = 3; low = 2; info = 1 }
 $ConfidenceLevelOrder = @{ low = 1; medium = 2; high = 3 }
 $ExitCodes = @{ Success = 0; FindingsPresent = 10; PolicyBreach = 11; PartialResults = 12; UsageError = 20; ConfigError = 30; RuntimeError = 40; DependencyError = 50; InternalError = 60 }
@@ -2263,11 +2263,14 @@ function Format-ReadableReport($report, [string]$kind) {
         $cells = foreach ($cell in $row) { "<td>$([Net.WebUtility]::HtmlEncode([string]$cell))</td>" }
         "<tr>$($cells -join '')</tr>"
     }
+    $themeFile = Join-Path $PSScriptRoot "src/application/review/theme.css"
+    $theme = if (Test-Path -LiteralPath $themeFile) { Get-Content -LiteralPath $themeFile -Raw -Encoding utf8 } else { "" }
     $details = [Net.WebUtility]::HtmlEncode(($report | ConvertTo-Json -Depth 100))
     return @"
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CodeSentinel</title><style>
-body{font:16px/1.55 system-ui;color:#162d46;margin:3vw auto;padding:1rem;max-width:72rem}
+$theme
+body{font:16px/1.55 system-ui;color:#162d46;margin:3vw auto;padding:1rem;max-width:72rem;background:var(--wash,#f3f6fa)}
 h1{border-top:6px solid #086b67;padding-top:1rem}div{overflow:auto}
 table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:.8rem;overflow-wrap:anywhere;min-width:7rem}
 th{background:#16364b;color:white}tr:nth-child(even){background:#eef5f6}

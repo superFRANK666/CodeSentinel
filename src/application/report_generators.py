@@ -7,9 +7,11 @@
 
 import json
 from html import escape
+from importlib.resources import files
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from datetime import datetime
+from src.version import VERSION
 from typing import Any, Dict, List, Optional
 from xml.dom import minidom
 
@@ -386,7 +388,7 @@ class MarkdownReportGenerator(BaseReportGenerator):
         content += self._generate_remediation_guide()
 
         # 添加技术说明
-        content += self._generate_technical_notes()
+        content += self._generate_technical_notes(results["scan_summary"].get("analysis_engine", "unknown"))
 
         return content
 
@@ -512,15 +514,15 @@ class MarkdownReportGenerator(BaseReportGenerator):
 
 """
 
-    def _generate_technical_notes(self) -> str:
+    def _generate_technical_notes(self, engine) -> str:
         """生成技术说明"""
         return f"""
 ## 📋 技术说明
 
 ### 扫描工具信息
 - **工具名称**: AI代码安全审计CLI工具
-- **版本**: 2.1.1-rc.1
-- **分析引擎**: 混合分析（AI + 本地规则）
+- **版本**: {VERSION}
+- **分析引擎**: {engine}
 - **扫描时间**: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
 
 ### 漏洞严重度分级
@@ -540,11 +542,11 @@ class MarkdownReportGenerator(BaseReportGenerator):
 - **信息泄露**: 发现可能泄露敏感信息的代码
 
 ### 免责声明
-本报告由AI自动生成，仅供参考。建议结合人工审查来确保代码安全性。
+本报告由 CodeSentinel 自动生成，仅供参考。建议结合人工审查来确保代码安全性。
 对于关键业务系统，建议进行专业的安全审计。
 
 ---
-*报告由 AI代码安全审计工具 v2.1.1-rc.1 生成*
+*报告由 AI代码安全审计工具 v{VERSION} 生成*
 """
 
 
@@ -589,7 +591,7 @@ class JsonReportGenerator(BaseReportGenerator):
         return {
             "scan_metadata": {
                 "tool_name": "AI Code Security Audit Tool",
-                "version": "2.1.1-rc.1",
+                "version": VERSION,
                 "scan_timestamp": datetime.now().isoformat(),
                 "analysis_engine": results.get("scan_summary", {}).get(
                     "analysis_engine", "hybrid"
@@ -731,8 +733,9 @@ class HtmlReportGenerator(BaseReportGenerator):
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AI代码安全审计报告</title>
+    <title>扫描报告 · CodeSentinel</title>
     <style>
+        {files("src.application.review").joinpath("theme.css").read_text(encoding="utf-8")}
         body {{
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             line-height: 1.6;
@@ -852,13 +855,14 @@ class HtmlReportGenerator(BaseReportGenerator):
             background: linear-gradient(90deg, #27ae60, #f39c12, #e74c3c);
             transition: width 0.3s ease;
         }}
-        body {{ background: #eef3f8; color: #162d46; overflow-wrap: anywhere; }}
+        body {{ background: var(--wash); color: var(--ink); overflow-wrap: anywhere; }}
         .container {{ border-top: 6px solid #086b67; }}
-        .summary-card {{ border-left-color: #086b67; }}
+        .summary-card:first-child {{ border-left-color: var(--blue); }}
         .toolbar:not([hidden]) {{ display: flex; gap: 1rem; align-items: center; flex-wrap: wrap;
                     padding: 1rem; background: #e9f4f3; border-radius: 8px; }}
         .toolbar input[type=search] {{ min-width: 0; flex: 1; padding: .6rem;
                     border: 1px solid #577681; border-radius: 6px; font: inherit; }}
+        .toolbar button, .toolbar select {{ background:white; border:1px solid var(--line); padding:8px; border-radius:6px; }}
         .file-result summary {{ cursor: pointer; font-weight: 600; }}
         .incomplete {{ color: #962c14; font-weight: 600; }}
         .code-snippet {{ white-space: pre-wrap; }}
@@ -878,20 +882,20 @@ class HtmlReportGenerator(BaseReportGenerator):
 
         <div class="summary-grid">
             <div class="summary-card">
-                <h3>📊 扫描统计</h3>
+                <h3>扫描统计</h3>
                 <p><strong>文件数:</strong> {stats['total_files']}</p>
                 <p><strong>未完成:</strong> {stats['failed_files']}　<strong>命中缓存:</strong> {stats['cache_hits']}</p>
                 <p><strong>漏洞数:</strong> {stats['total_vulnerabilities']}</p>
                 <p><strong>扫描时间:</strong> {stats['scan_time']}秒</p>
             </div>
             <div class="summary-card {self._get_risk_css_class(stats['risk_assessment'])}">
-                <h3>⚠️ 风险等级</h3>
+                <h3>风险等级</h3>
                 <p><strong>{stats['risk_assessment']}</strong></p>
                 <p>问题文件: {stats['files_with_issues']}</p>
             </div>
         </div>
 
-        <h2>📈 漏洞分布</h2>
+        <h2>漏洞分布</h2>
         <div class="stats-table">
             <table>
                 <thead>
@@ -936,6 +940,11 @@ class HtmlReportGenerator(BaseReportGenerator):
             <label for="query">文件路径</label>
             <input id="query" type="search" placeholder="输入文件名筛选">
             <label><input type="checkbox" id="attention"> 仅显示有问题或未完成的文件</label>
+            <select id="risk" aria-label="按文件风险筛选"><option value="">所有级别</option>
+                <option value="critical">严重</option><option value="high">高危</option>
+                <option value="medium">中危</option><option value="low">低危</option></select>
+            <button id="reset" type="button">重置</button>
+            <button id="print" type="button">打印报告</button>
             <output id="count" aria-live="polite"></output>
         </div>
 """
@@ -954,11 +963,19 @@ class HtmlReportGenerator(BaseReportGenerator):
     const query = document.getElementById('query');
     const attention = document.getElementById('attention');
     const filters = document.getElementById('filters');
+    const risk = document.getElementById('risk');
+    document.getElementById('reset').onclick = () => {
+        query.value = risk.value = '';
+        attention.checked = false;
+        filterFiles();
+    };
+    document.getElementById('print').onclick = () => window.print();
     function filterFiles() {
         const term = query.value.trim().toLowerCase();
         let count = 0;
         for (const row of rows) {
-            row.hidden = (attention.checked && row.dataset.state === 'clean') ||
+            row.hidden = (risk.value && !row.querySelector('.vulnerability.' + risk.value)) ||
+                         (attention.checked && row.dataset.state === 'clean') ||
                          !row.querySelector('summary span').textContent.toLowerCase().includes(term);
             if (!row.hidden) count++;
         }
@@ -1048,7 +1065,7 @@ class HtmlReportGenerator(BaseReportGenerator):
             return ""
 
         html = """
-        <h2>💡 安全建议</h2>
+        <h2>安全建议</h2>
 """
         for rec in sorted(all_recommendations):
             html += f"""
@@ -1095,7 +1112,7 @@ class XmlReportGenerator(BaseReportGenerator):
         # 添加元数据
         metadata = ET.SubElement(root, "Metadata")
         ET.SubElement(metadata, "ToolName").text = "AI Code Security Audit Tool"
-        ET.SubElement(metadata, "Version").text = "2.1.1-rc.1"
+        ET.SubElement(metadata, "Version").text = VERSION
         ET.SubElement(metadata, "AnalysisEngine").text = results.get(
             "scan_summary", {}
         ).get("analysis_engine", "hybrid")

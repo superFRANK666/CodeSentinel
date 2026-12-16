@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "codesentinel"
-version = "2.1.1rc1"
+version = "2.2.0rc1"
 authors = [
     {name = "CodeSentinel Team", email = "team@codesentinel.dev"}
 ]
@@ -70,7 +70,7 @@ Changelog = "https://github.com/superFRANK666/CodeSentinel/blob/main/CHANGELOG.m
 py-modules = ["main"]
 
 [tool.setuptools.package-data]
-"src.application.review" = ["review.html"]
+"src.application.review" = ["review.html", "theme.css"]
 "src.infrastructure" = ["eslint-rules.json", "eslint-runner.cjs"]
 
 [tool.setuptools.packages.find]

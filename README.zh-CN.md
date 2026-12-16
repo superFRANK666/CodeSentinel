@@ -1,10 +1,19 @@
 <p align="right"><a href="README.md">English</a></p>
 
-# CodeSentinel v2.1.0
+# CodeSentinel
+
+**稳定版 v2.1.0**
 
 [Windows x64 Setup](https://github.com/superFRANK666/CodeSentinel/releases/download/v2.1.0/CodeSentinel-Setup-x64-v2.1.0.exe) · [ZIP](https://github.com/superFRANK666/CodeSentinel/releases/download/v2.1.0/CodeSentinel-Windows-v2.1.0.zip) · [SHA-256](https://github.com/superFRANK666/CodeSentinel/releases/download/v2.1.0/checksums.txt)
 
-面向 Windows 的代码安全分析 CLI，强调确定性、可审计和 CI/CD 可集成。
+## 桌面预览版 2.2.0-rc.1
+
+当前源码新增桌面界面。上方稳定版尚未包含此功能。在 Python 3.10+ 和 Tk 环境中运行 `python -m pip install .`，再运行 `codesentinel --gui`。新构建的 Windows 安装包可从开始菜单启动，也支持 `CodeSentinel.exe --gui`。
+
+- **开始扫描** 选择文件或目录，默认本地处理。AI 模式需要设置环境变量 `OPENAI_API_KEY` 并逐次确认。
+- **报告中心** 打开、导出或删除本地记录。按住 Ctrl 或 ⌘ 选中两次扫描即可对比，也可以导入两份 JSON。
+- **设置与诊断** 配置并发数、最低风险级别和缓存。桌面偏好不会改变原有 CLI 或 PowerShell 配置。
+- **使用帮助** 提供操作和隐私提示。报告可能含代码片段，导出前请检查。
 
 ## 核心能力
 
@@ -34,7 +43,7 @@ Python 入口默认只在本地分析。HTML 报告支持按路径搜索、折�
 
 ## 离线对比两次扫描
 
-在终端中运行不带参数的 `codesentinel` 或 `CodeSentinel.exe`，选择 6 保存本地快照，选择 7 对比报告并另存为 HTML。
+在终端中运行不带参数的 `codesentinel` 或 `CodeSentinel.exe`，进入「报告中心」保存本地快照或对比报告。原快捷键 6 和 7 仍可用。
 
 也可以先用仓库自带的模拟数据体验。打开生成的 HTML，点击状态数字筛选，也可以搜索文件和规则、查看位置变化或打印筛选结果。
 

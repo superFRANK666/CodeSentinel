@@ -37,7 +37,7 @@ jobs:
         run: mypy src/core/interfaces.py src/application/review src/infrastructure/report_output.py --explicit-package-bases --follow-imports=skip
 
       - name: Unit and integration tests
-        run: python -m pytest tests -W error --cov-fail-under=80
+        run: xvfb-run -a python -m pytest tests -W error --cov-fail-under=80
 
       - name: Scan under CPU and memory limits
         if: matrix.python-version == '3.12'

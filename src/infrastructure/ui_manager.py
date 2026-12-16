@@ -6,8 +6,7 @@ UI界面管理器
 """
 
 import os
-import threading
-import time
+from src.version import VERSION
 from typing import Any, Dict, Optional
 
 try:
@@ -66,8 +65,6 @@ class UIManager:
     """UI界面管理器"""
 
     def __init__(self):
-        self.animation_active = False
-        self.animation_thread = None
         self.terminal_width = self._get_terminal_width()
 
     def _get_terminal_width(self) -> int:
@@ -88,7 +85,7 @@ class UIManager:
         line = char * self.terminal_width
         print(f"{COLORS[color]}{line}{COLORS['reset']}")
 
-    def show_startup_screen(self, version: str = "2.1.1-rc.1") -> None:
+    def show_startup_screen(self, version: str = VERSION) -> None:
         """显示启动界面"""
         self.clear_screen()
 
@@ -139,50 +136,6 @@ class UIManager:
 
         self._print_banner_line("╚═", "primary")
         print("\n")
-
-    def show_loading_animation(self, message: str = "Initializing", duration: float = 2.0) -> None:
-        """显示加载动画"""
-        self.animation_active = True
-
-        def animate():
-            animation_chars = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
-            i = 0
-            start_time = time.time()
-
-            while self.animation_active and (time.time() - start_time) < duration:
-                char = animation_chars[i % len(animation_chars)]
-                status = f"\r{COLORS['primary']}{char} {message}...{COLORS['reset']}"
-                print(status, end="", flush=True)
-                time.sleep(0.1)
-                i += 1
-
-            print(f"\r{COLORS['success']}{ICONS['success']} {message} Complete!{COLORS['reset']}")
-
-        self.animation_thread = threading.Thread(target=animate)
-        self.animation_thread.start()
-
-        # 等待动画完成
-        if self.animation_thread:
-            self.animation_thread.join(timeout=duration + 0.5)
-
-        self.animation_active = False
-
-    def show_logo_animation(self) -> None:
-        """显示Logo动画"""
-        logo_frames = [
-            f"{ICONS['shield']} {ICONS['ai']} {ICONS['shield']}",
-            f"{ICONS['ai']} {ICONS['shield']} {ICONS['ai']}",
-            f"{ICONS['shield']} {ICONS['crystal']} {ICONS['shield']}",
-            f"{ICONS['ai']} {ICONS['crystal']} {ICONS['ai']}",
-        ]
-
-        print(f"\n{COLORS['primary']}{self._center_text('CodeSentinel')}{COLORS['reset']}")
-
-        for i, frame in enumerate(logo_frames * 2):  # 播放两次
-            color = "primary" if i % 2 == 0 else "secondary"
-            print(f"\r{COLORS[color]}{self._center_text(frame)}{COLORS['reset']}", end="")
-            time.sleep(0.3)
-        print()  # 换行
 
     def show_security_badge(self, score: int) -> None:
         """显示安全评分徽章"""
@@ -248,50 +201,6 @@ class UIManager:
 
         print(f"{COLORS['primary']}{'└' + '─' * (self.terminal_width - 2) + '┘'}{COLORS['reset']}")
 
-    def show_ai_thinking_animation(self, duration: float = 1.5) -> None:
-        """显示AI思考动画"""
-        thinking_texts = [
-            "AI is analyzing code patterns...",
-            "Searching for security vulnerabilities...",
-            "Applying machine learning models...",
-            "Cross-referencing vulnerability databases...",
-            "Generating security recommendations...",
-        ]
-
-        start_time = time.time()
-        i = 0
-
-        while time.time() - start_time < duration:
-            text = thinking_texts[i % len(thinking_texts)]
-            dots = "." * ((i % 4) + 1)
-
-            thinking_display = f"{ICONS['ai']} {text}{dots}"
-            print(f"\r{COLORS['secondary']}{thinking_display}{' ' * 10}{COLORS['reset']}", end="", flush=True)
-
-            time.sleep(0.5)
-            i += 1
-
-        print(f"\r{COLORS['success']}{ICONS['success']} AI Analysis Complete!{COLORS['reset']}")
-
-    def show_scanning_visualization(self, file_count: int) -> None:
-        """显示扫描可视化"""
-        print(f"\n{COLORS['primary']}{self._center_text('🔍 Initiating Security Scan 🔍')}{COLORS['reset']}")
-
-        # 扫描波效果
-        scan_chars = ["◐", "◓", "◑", "◒"]
-
-        for i in range(min(file_count, 20)):  # 最多显示20个文件的扫描
-            scan_char = scan_chars[i % len(scan_chars)]
-            file_text = f"Scanning file {i + 1}/{file_count}"
-
-            wave_effect = "".join(["〰️" if j % 2 == 0 else "〜" for j in range(10)])
-
-            scan_line = f"{scan_char} {file_text} {wave_effect}"
-            print(f"\r{COLORS['info']}{scan_line}{COLORS['reset']}", end="", flush=True)
-            time.sleep(0.1)
-
-        print(f"\n{COLORS['success']}{ICONS['success']} Scan Complete!{COLORS['reset']}")
-
     def clear_screen(self) -> None:
         """清屏"""
         os.system("cls" if os.name == "nt" else "clear")
@@ -337,14 +246,9 @@ class UIManager:
 ui_manager = UIManager()
 
 
-def show_startup_banner(version: str = "2.1.1-rc.1") -> None:
+def show_startup_banner(version: str = VERSION) -> None:
     """显示启动横幅（便捷函数）"""
     ui_manager.show_startup_screen(version)
-
-
-def show_loading(message: str = "Loading", duration: float = 2.0) -> None:
-    """显示加载动画（便捷函数）"""
-    ui_manager.show_loading_animation(message, duration)
 
 
 def clear_terminal() -> None:

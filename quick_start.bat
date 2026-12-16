@@ -2,7 +2,7 @@
 setlocal
 if not "%~1"=="" goto wrapper
 pushd "%~dp0" || exit /b 1
-".\CodeSentinel.exe"
+".\CodeSentinel.exe" --gui
 set "result=%errorlevel%"
 popd
 exit /b %result%

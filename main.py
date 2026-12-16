@@ -25,6 +25,9 @@ from src.core.interfaces import (
 from src.infrastructure.progress_reporter import ProgressReporterFactory
 from src.infrastructure.report_output import report_target
 from src.application.report_generators import ReportGeneratorFactory
+from src.presentation.terminal import TerminalMenu
+from src.version import VERSION
+
 logger = logging.getLogger(__name__)
 
 
@@ -35,7 +38,7 @@ def positive_int(value: str) -> int:
     return number
 
 
-class SecurityAuditCLI:
+class SecurityAuditCLI(TerminalMenu):
     """增强版安全审计CLI工具"""
 
     def __init__(self):
@@ -98,7 +101,7 @@ class SecurityAuditCLI:
     def _create_argument_parser(self) -> argparse.ArgumentParser:
         """创建参数解析器"""
         parser = argparse.ArgumentParser(
-            description="AI代码安全审计CLI工具 v2.1.1-rc.1 - 智能检测代码安全漏洞",
+            description=f"CodeSentinel {VERSION} · 代码安全分析",
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog="""
 示例用法:
@@ -109,7 +112,7 @@ class SecurityAuditCLI:
   %(prog)s *.js --format json --output result.json  # 导出JSON报告
   %(prog)s code/ --config custom.json        # 使用自定义配置
   %(prog)s test.py --analyzer local          # 使用本地分析器
-  %(prog)s src/ --analyzer multi_language    # 使用多语言分析器
+  %(prog)s --gui                             # 桌面工作台
   %(prog)s src/ --progress --verbose         # 显示进度和详细信息
   %(prog)s src/ -f snapshot -o reports/before.json  # 保存精简快照
   %(prog)s compare before.json after.json -f html -o changes.html
@@ -124,6 +127,7 @@ class SecurityAuditCLI:
             help='要分析的文件或目录路径（支持Python和JavaScript）'
         )
 
+        parser.add_argument("--save-snapshot", type=Path, help="同时保存精简快照至新文件")
         # 基本选项
         parser.add_argument(
             '-o', '--output',
@@ -232,7 +236,7 @@ class SecurityAuditCLI:
         parser.add_argument(
             '--version',
             action='version',
-            version='%(prog)s 2.1.1-rc.1'
+            version=f'%(prog)s {VERSION}'
         )
 
         return parser
@@ -278,7 +282,16 @@ class SecurityAuditCLI:
                     for finding in result.vulnerabilities:
                         finding.code_snippet = ""
             # 生成报告
+            if args.save_snapshot:
+                snapshot = args.save_snapshot
+                if snapshot.exists() or snapshot.is_symlink() or (
+                    args.output and snapshot.resolve() == Path(args.output).resolve()
+                ):
+                    raise ValueError("快照必须使用独立的新文件名")
             await self._generate_reports(results, args)
+            if args.save_snapshot:
+                extra = argparse.Namespace(format="snapshot", output=args.save_snapshot)
+                await self._generate_reports(results, extra)
 
             failed = results["scan_summary"]["failed_files"]
             if failed:
@@ -362,7 +375,7 @@ class SecurityAuditCLI:
         loop = asyncio.get_running_loop()
 
         def read_cache(path):
-            key = self._cache_key(path, args.analyzer, severity)
+            key = self._cache_key(path, engine, severity)
             return key, cache.get_cached_result(key)
 
         results = [None] * len(files)
@@ -404,7 +417,7 @@ class SecurityAuditCLI:
             scan_time=round(time.perf_counter() - started, 6), cache_hits=hits,
             minimum_severity=severity.value,
         )
-        if args.format in ("snapshot", "json"):
+        if args.format in ("snapshot", "json") or args.save_snapshot:
             root = Path.cwd()
             if len(args.paths) == 1:
                 target = Path(args.paths[0]).resolve()
@@ -497,316 +510,6 @@ class SecurityAuditCLI:
             print("\n🔧 技术详情:")
             print(error_info['technical_details']['traceback'])
 
-    async def show_interactive_mode(self) -> bool:
-        """显示交互式界面"""
-        try:
-            print("\nCodeSentinel 2.1.1-rc.1 · 代码安全审计")
-            print("默认在本地分析，选择 AI 或混合模式可能会发送代码。")
-            while True:
-                print("\n" + "="*60)
-                print("🎯 CodeSentinel 操作菜单")
-                print("="*60)
-                print("1. 📁 分析代码文件或目录")
-                print("2. 📖 显示详细帮助信息")
-                print("3. ⚙️  配置设置")
-                print("4. 📊 查看配置状态")
-                print("5. ❓ 使用示例")
-                print("6. 📌 保存本地扫描快照")
-                print("7. 📊 对比两次扫描报告")
-                print("0. 🚪 退出程序")
-                print("="*60)
-
-                try:
-                    choice = input("\n请选择操作 (0-7): ").strip()
-
-                    if choice == "0":
-                        print("\n👋 感谢使用 CodeSentinel！")
-                        return True
-
-                    elif choice == "1":
-                        await self._interactive_analysis()
-
-                    elif choice == "2":
-                        await self._show_help_menu()
-
-                    elif choice == "3":
-                        await self._show_config_menu()
-
-                    elif choice == "4":
-                        await self._show_config_status()
-
-                    elif choice == "5":
-                        await self._show_examples()
-
-                    elif choice == "6":
-                        await self._interactive_snapshot()
-
-                    elif choice == "7":
-                        self._interactive_review()
-
-                    else:
-                        print("\n❌ 无效选择，请输入 0-7 之间的数字")
-
-                except KeyboardInterrupt:
-                    print("\n\n👋 用户中断，退出程序")
-                    return True
-                except EOFError:
-                    print("\n\n👋 输入结束，退出程序")
-                    return True
-
-        except Exception as e:
-            print(f"\n❌ 交互式界面错误: {e}")
-            return False
-
-    @staticmethod
-    def _prompt_path(prompt: str, suffix: str = "") -> Optional[Path]:
-        value = input(prompt).strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-            value = value[1:-1]
-        if not value:
-            return None
-        path = Path(value).expanduser()
-        if suffix:
-            if not path.suffix:
-                path = path.with_suffix(suffix)
-            if path.exists() or path.is_symlink():
-                print("文件已存在，请使用新的输出文件名。")
-                return None
-        return path
-
-    async def _interactive_snapshot(self) -> None:
-        print("\n本地扫描，不使用缓存。快照保留相对路径、规则和匹配摘要。留空返回菜单。")
-        try:
-            source = self._prompt_path("要扫描的文件或目录 > ")
-            if not source:
-                return
-            target = self._prompt_path("新快照文件 (.json) > ", ".json")
-            if not target:
-                return
-            args = self._create_argument_parser().parse_args(
-                ["-f", "snapshot", "--no-cache", f"--output={target}", "--", str(source)]
-            )
-            if await self.run_analysis(args):
-                print(f"已保存快照 {target}")
-            elif target.is_file():
-                print(f"扫描不完整，已保留部分结果 {target}")
-            else:
-                print("未生成快照，请检查输入路径和设置。")
-        except (OSError, ValueError, RuntimeError) as exc:
-            print(f"无法生成快照。{exc}")
-
-    def _interactive_review(self) -> None:
-        from src.application.review.diff import compare
-        from src.application.review.inputs import read_report
-        from src.application.review.render import render
-
-        print("\n选择两次扫描的 JSON 或精简快照。留空返回菜单。")
-        try:
-            before = self._prompt_path("上次报告 > ")
-            if not before:
-                return
-            after = self._prompt_path("本次报告 > ")
-            if not after:
-                return
-            review = compare(read_report(before), read_report(after))
-            summary = review["summary"]
-            print(f"上次 {summary['before']} 项 → 本次 {summary['after']} 项，"
-                  f"新增 {summary['new']} 项，级别上升 {summary['escalated']} 项。")
-            if not review["coverage"]["complete"]:
-                print("对比受限，请查看报告中的覆盖说明。")
-            target = self._prompt_path("另存为 HTML 文件，留空跳过 > ", ".html")
-            if target:
-                with report_target(target, [before, after]) as temporary:
-                    temporary.write_text(render(review, "html"), encoding="utf-8")
-                print(f"已保存对比报告 {target}")
-        except (OSError, ValueError, RuntimeError) as exc:
-            print(f"无法对比报告。{exc}")
-
-    async def _interactive_analysis(self):
-        """交互式分析界面"""
-        print("\n🔍 代码安全分析")
-        print("-" * 30)
-
-        while True:
-            try:
-                path_input = input("请输入要分析的文件或目录路径 (输入 'back' 返回主菜单): ").strip()
-
-                if path_input.lower() == 'back':
-                    return
-
-                if not path_input:
-                    print("❌ 请输入有效路径")
-                    continue
-
-                # 检查路径是否存在
-                if not os.path.exists(path_input):
-                    print(f"❌ 路径不存在: {path_input}")
-                    continue
-
-                # 分析选项
-                print(f"\n🎯 分析选项 - 路径: {path_input}")
-                print("1. 快速分析 (多语言，本地运行)")
-                print("2. AI 深度分析 (需要 API 密钥)")
-                print("3. 混合分析 (可能向 AI 发送代码)")
-                print("4. 自定义分析")
-                print("0. 返回")
-
-                analysis_choice = input("选择分析方式 (0-4): ").strip()
-
-                if analysis_choice not in {"1", "2", "3", "4"}:
-                    continue
-
-                # 设置分析参数
-                args = self._create_analysis_args(path_input, analysis_choice)
-
-                if args:
-                    print(f"\n🚀 开始分析: {path_input}")
-                    success = await self.run_analysis(args)
-
-                    if success:
-                        print("\n✅ 分析完成！")
-                    else:
-                        print("\n❌ 分析失败")
-
-                    input("\n按回车键继续...")
-
-            except KeyboardInterrupt:
-                return
-            except EOFError:
-                return
-
-    def _create_analysis_args(self, path: str, analysis_choice: str):
-        """创建分析参数"""
-        try:
-            args = self._create_argument_parser().parse_args(["--", path])
-
-            # 根据选择设置分析器
-            if analysis_choice == "1":
-                args.analyzer = "multi_language"
-                args.progress = True
-            elif analysis_choice == "2":
-                args.analyzer = "ai"
-                args.progress = True
-            elif analysis_choice == "3":
-                args.analyzer = "hybrid"
-                args.progress = True
-            elif analysis_choice == "4":
-                # 自定义选项
-                print("\n⚙️ 自定义分析选项")
-                print("1. 本地分析器 (无需API)")
-                print("2. AI分析器 (需要OpenAI API)")
-                print("3. 混合分析器")
-
-                analyzer_choice = input("选择分析器 (1-3): ").strip()
-
-                if analyzer_choice == "1":
-                    args.analyzer = "local"
-                elif analyzer_choice == "2":
-                    args.analyzer = "ai"
-                elif analyzer_choice == "3":
-                    args.analyzer = "hybrid"
-                else:
-                    print("使用默认: 混合分析器")
-                    args.analyzer = "hybrid"
-
-                args.progress = input("显示进度条? (y/n): ").strip().lower() == 'y'
-
-            return args
-
-        except Exception as e:
-            print(f"❌ 参数创建失败: {e}")
-            return None
-
-    async def _show_help_menu(self):
-        """显示帮助菜单"""
-        print("\n📖 CodeSentinel 帮助信息")
-        print("-" * 40)
-
-        help_text = """
-🎯 基本用法:
-  CodeSentinel.exe <文件/目录> [选项]
-
-📋 常用选项:
-  --analyzer local     使用本地分析器 (无需API)
-  --analyzer ai        使用AI分析器 (需要OpenAI API)
-  --analyzer hybrid    混合分析器 (推荐)
-  --severity high      只显示高危漏洞
-  --progress          显示进度条
-  --verbose           显示详细输出
-  --output FILE       指定输出文件
-  --format FORMAT     输出格式 (console, html, json, markdown, xml, snapshot)
-  compare A B         离线对比两份报告或快照，用 compare --help 查看参数
-
-💡 使用示例:
-  分析单个文件:        script.py
-  分析整个项目:        src/
-  生成HTML报告:        . --output report.html --format html
-  只显示高危漏洞:      . --severity high
-  使用本地分析器:      . --analyzer local
-
-🔧 配置文件:
-  环境变量配置: .env
-  配置说明请参考文档
-        """
-
-        print(help_text)
-        input("\n按回车键返回主菜单...")
-
-    async def _show_config_menu(self):
-        """显示配置菜单"""
-        print("\n⚙️ 配置设置")
-        print("-" * 30)
-        print("使用 --config 指定 JSON 或 YAML 配置，默认读取 config/config.json 或 config/default.json。")
-        print("analyzer.concurrent_limit 控制并发数，analyzer.cache_enabled 控制缓存。")
-        print("通过环境变量或 .env 设置 OPENAI_API_KEY、OPENAI_MODEL、REQUEST_TIMEOUT 和 MAX_RETRIES。")
-        input("\n按回车键返回主菜单...")
-
-    async def _show_config_status(self):
-        """只显示状态，避免把环境变量中的凭据输出到终端。"""
-        print("\n配置状态")
-        print("OpenAI API 密钥", "已配置" if os.getenv("OPENAI_API_KEY") else "未配置")
-        print("默认分析器  multi_language（本地）")
-        print("缓存", "已启用" if self.cache_manager else "未启用")
-        print("并发上限", self.app_config.analyzer.concurrent_limit)
-        print("Python", sys.version.split()[0])
-        print("工作目录", os.getcwd())
-        input("\n按回车键返回主菜单...")
-
-    async def _show_examples(self):
-        """显示使用示例"""
-        print("\n💡 使用示例")
-        print("-" * 25)
-
-        examples = """
-🔸 基础示例:
-  CodeSentinel.exe app.py                          # 分析单个Python文件
-  CodeSentinel.exe src/                           # 分析整个源码目录
-  CodeSentinel.exe . --analyzer local             # 使用本地分析器
-
-🔸 生成报告:
-  CodeSentinel.exe . --format html --output report.html        # 生成HTML报告
-  CodeSentinel.exe . --format json --output result.json  # JSON报告
-  CodeSentinel.exe . --format xml --output security.xml      # XML报告
-  CodeSentinel.exe . -f snapshot -o today.json               # 精简快照
-  CodeSentinel.exe compare last.json today.json -f html -o changes.html
-
-🔸 高级选项:
-  CodeSentinel.exe . --severity high --progress  # 只显示高危漏洞+进度
-  CodeSentinel.exe . --analyzer hybrid --verbose  # 混合分析+详细输出
-  CodeSentinel.exe . --exclude "test_*" --workers 4  # 排除测试文件+4线程
-
-🔸 JavaScript分析:
-  CodeSentinel.exe app.js --format console       # 分析JS文件
-  CodeSentinel.exe app.jsx              # 分析React组件
-
-🔸 隐私模式:
-  CodeSentinel.exe . --privacy-mode full         # 最高隐私保护
-  CodeSentinel.exe . --privacy-mode none          # 无隐私保护
-        """
-
-        print(examples)
-        input("\n按回车键返回主菜单...")
-
     async def cleanup(self) -> None:
         """清理资源"""
         try:
@@ -840,11 +543,32 @@ async def run_cli() -> int:
         await cli.cleanup()
 
 
+def explorer_launch() -> bool:
+    """PyInstaller one-file adds a bootloader between Explorer and Python."""
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return False
+    import psutil
+    try:
+        parent = psutil.Process().parent()
+        if parent and parent.exe() == sys.executable:
+            parent = parent.parent()
+        return bool(parent and parent.name().lower() == "explorer.exe")
+    except psutil.Error:
+        return False
+
+
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
+        if sys.argv[1:] == ["--gui"] or (len(sys.argv) == 1 and explorer_launch()):
+            try:
+                from src.presentation.desktop import launch
+            except ImportError as exc:
+                print(f"桌面界面需要安装 Tk。{exc}", file=sys.stderr)
+                return 1
+            return launch()
         if sys.argv[1:2] == ["compare"]:
             from src.application.review.cli import compare_cli
             return compare_cli(sys.argv[2:])

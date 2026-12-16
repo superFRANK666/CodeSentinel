@@ -104,3 +104,16 @@ async def test_interactive_snapshot_and_review_return_to_menu(tmp_path, monkeypa
     assert (tmp_path / "reports/first.json").is_file()
     assert "对比受限" in (tmp_path / "reports/对比.html").read_text(encoding="utf-8")
     assert not list(tmp_path.rglob(".codesentinel/python-cache/*.json"))
+
+
+def test_invalid_advanced_mode_never_selects_ai(monkeypatch):
+    monkeypatch.setattr("builtins.input", lambda _: "invalid")
+    assert SecurityAuditCLI()._create_analysis_args("folder", "4") is None
+
+
+def test_version_contract():
+    from src.version import VERSION
+    root = Path(__file__).resolve().parents[2]
+    assert f'$WrapperVersion = "{VERSION}"' in (root / "codesentinel.ps1").read_text(encoding="utf8")
+    pep440 = VERSION.replace("-rc.", "rc")
+    assert f'version = "{pep440}"' in (root / "pyproject.toml").read_text(encoding="utf8")

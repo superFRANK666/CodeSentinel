@@ -82,6 +82,52 @@ def smoke(app, cwd):
     print("Verified packaged CLI, launcher, configuration, rules and comparison", app, flush=True)
 
 
+def smoke_desktop(binary, cwd):
+    """Start the installed bundle, find its actual Tk window and close it normally."""
+    import ctypes
+    from ctypes import wintypes
+
+    import psutil
+
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    user.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+    user.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    user.IsWindowVisible.argtypes = (wintypes.HWND,)
+    windows = []
+    owners = set()
+
+    @callback
+    def visit(hwnd, _):
+        pid = wintypes.DWORD()
+        user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value in owners and user.IsWindowVisible(hwnd):
+            title = ctypes.create_unicode_buffer(128)
+            user.GetWindowTextW(hwnd, title, len(title))
+            if title.value == "CodeSentinel":
+                windows.append(hwnd)
+        return True
+
+    proc = subprocess.Popen([binary, "--gui"], cwd=cwd, creationflags=subprocess.CREATE_NO_WINDOW)
+    try:
+        parent = psutil.Process(proc.pid)
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline and not windows:
+            require(proc.poll() is None, "Desktop exited during startup")
+            owners = {proc.pid, *(p.pid for p in parent.children(recursive=True))}
+            user.EnumWindows(visit, 0)
+            time.sleep(.25)
+        require(windows, "No visible CodeSentinel window")
+        require(user.PostMessageW(windows[0], 0x0010, 0, 0), "WM_CLOSE failed")
+        require(proc.wait(timeout=30) == 0, "Desktop failed to exit normally")
+        print("Installed desktop opened and closed normally", flush=True)
+    finally:
+        if proc.poll() is None:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], check=False)
+            proc.wait(timeout=15)
+
+
 def check_desktop(expected, product_type, build):
     require(product_type == 1, "A Windows client OS is required, not a server")
     compatible = 19045 <= build < 22000 if expected == "10" else build >= 22000
@@ -127,6 +173,7 @@ def verify(folder, temp, signed=False):
     if signed:
         signature(installed / EXE)
     smoke(installed, temp)
+    smoke_desktop(installed / EXE, temp)
     env = dict(os.environ, CODESENTINEL_TEST_EXE=str(installed / EXE))
     subprocess.run([sys.executable, "-m", "pytest", "--no-cov", "-W", "error", "tests/integration/test_cli.py"],
                    cwd=ROOT, env=env, check=True)

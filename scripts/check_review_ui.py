@@ -97,6 +97,10 @@ def main():
         page.select_option("#level", "medium")
         page.fill("#query", "表格")
         assert rows.count() == 1
+        page.click("#gate-filter")
+        assert page.input_value("#query") == "表格" and page.input_value("#level") == "medium"
+        page.click("#gate-filter")
+        assert rows.count() == 1
         page.fill("#query", "no such row")
         assert page.is_visible("#empty") and rows.count() == 0
         page.click("#reset")

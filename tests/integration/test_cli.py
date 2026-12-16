@@ -203,3 +203,15 @@ def test_incomplete_review_keeps_output_and_blocks_gate(tmp_path):
     assert review["coverage"]["reasons"] == ["after_incomplete"]
     (tmp_path / "current.json").write_text("{")
     assert cli(tmp_path, *args, code=2) == ""
+
+
+def test_single_pass_snapshot_and_engine_alias(tmp_path):
+    (tmp_path / "src.py").write_text("x = 1")
+    args = ["src.py", "-f", "json"]
+    data = json.loads(cli(tmp_path, *args, "--analyzer", "local", "--save-snapshot", "point.json"))
+    assert data["summary"]["cache_hits"] == 0
+    snapshot = (tmp_path / "point.json").read_bytes()
+    assert json.loads(snapshot)["total_files"] == 1
+    assert json.loads(cli(tmp_path, *args, "--analyzer", "multi_language"))["summary"]["cache_hits"] == 1
+    cli(tmp_path, *args, "--save-snapshot", "point.json", code=1)
+    assert (tmp_path / "point.json").read_bytes() == snapshot

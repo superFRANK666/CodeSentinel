@@ -15,7 +15,7 @@ Open `reports/changes.html`. The synthetic example falls from 10 to 9 findings. 
 
 ## Capture your own pair
 
-In the interactive menu, choose **6** to save a local snapshot without using the cache. Choose **7** to compare two files and optionally save the HTML report. These menu actions ask for new output file names. For a comparison that skips application startup and configuration entirely, use the command directly.
+In the terminal menu choose **2** for reports. Its actions save a local snapshot without the cache or compare two files and optionally save HTML. Legacy shortcuts **6** and **7** still work. These menu actions ask for new output file names. For a comparison that skips application startup and configuration entirely, use the command directly.
 
 Run from the same project root at both revisions. Use the same scan settings.
 

@@ -1,0 +1,6 @@
+:root{--ink:#15273e;--dim:#566779;--line:#dce4ec;--blue:#08756b;--paper:#fff;--wash:#f3f6fa;--focus:#2256d4;--shadow:0 2px 3px #16385905;--radius:15px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--wash);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+@media print{body{background:white}button,.toolbar{display:none!important}}

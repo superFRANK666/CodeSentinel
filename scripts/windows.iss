@@ -28,4 +28,4 @@ Source: "..\dist\portable\*"; DestDir: "{app}"; Flags: ignoreversion recursesubd
 Source: "..\dist\portable\codesentinel.config.json"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
 
 [Icons]
-Name: "{userprograms}\CodeSentinel{#Channel}"; Filename: "{app}\CodeSentinel.exe"; WorkingDir: "{app}"
+Name: "{userprograms}\CodeSentinel{#Channel}"; Filename: "{app}\CodeSentinel.exe"; Parameters: "--gui"; WorkingDir: "{app}"

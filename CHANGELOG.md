@@ -2,6 +2,13 @@
 
 All notable changes to CodeSentinel will be documented in this file.
 
+## 2.2.0-rc.1 (unreleased)
+
+- Add a Tk desktop, local report history, snapshot comparisons and editable desktop scan preferences.
+- Keep terminal commands, share local cache keys and save HTML plus a snapshot in one scan.
+- Preserve filters when toggling comparison triggers and share an offline report theme.
+- Exercise desktop navigation on Linux and launch the installed EXE on Windows.
+
 ## 2.1.1 (unreleased)
 
 - Add publisher and timestamp checks for the Windows release pipeline and require separate Windows 10 and 11 client validation.

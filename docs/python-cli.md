@@ -11,6 +11,12 @@ codesentinel --clear-cache
 
 The installed command and `python main.py` share the same parser. Run either without paths in a terminal to open the interactive menu. The Windows distribution adds a separate PowerShell 7 wrapper with policy decisions, SARIF, baselines and portfolio reports. It still needs the release executable.
 
+## Desktop and single-pass exports
+
+Run `codesentinel --gui` with Tk and a display. Desktop scans use the same executable and parser in a separate process. The desktop working directory is `%LOCALAPPDATA%/CodeSentinel/desktop` on Windows or `~/.local/share/CodeSentinel/desktop` elsewhere. Desktop settings, cache and reports stay there. The desktop reads AI credentials from the environment. Its settings do not rewrite CLI configuration. Use the terminal for custom scope flags, or the PowerShell wrapper for batch policies and SARIF.
+
+To produce both outputs from one scan, use `codesentinel src -f html -o audit.html --save-snapshot first.json`. Use a new snapshot filename. Incomplete scans keep available results and still return 1.
+
 ## Offline review
 
 Use `codesentinel src --no-cache -f snapshot -o reports/before.json` to capture a compact scan. Save a second snapshot after editing and run `codesentinel compare reports/before.json reports/after.json -f html -o reports/changes.html`. The [review guide](report-review.md) explains supported inputs, `--fail-on-new`, aggregate-only output and comparison exit codes 11 and 12.
