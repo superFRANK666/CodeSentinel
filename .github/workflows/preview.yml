@@ -32,18 +32,16 @@ jobs:
             .event == "push" and .head_branch == "master" and .conclusion == "success"'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs" | jq -e '
             [.jobs[] | select(.conclusion=="success") | .name] | contains(["windows-client","provenance","wrapper-smoke"])'
-      - uses: actions/download-artifact@v8
-        with:
-          name: windows-release
-          path: candidate
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.run_id }}
-      - uses: actions/download-artifact@v8
-        with:
-          name: windows-provenance
-          path: proof
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.run_id }}
+      - name: Fetch and verify windows-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ inputs.run_id }}
+        run: python scripts/fetch_artifact.py windows-release candidate
+      - name: Fetch and verify windows-provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ inputs.run_id }}
+        run: python scripts/fetch_artifact.py windows-provenance proof
       - name: Verify Sigstore bundle and stage preview only
         env:
           GH_TOKEN: ${{ github.token }}

@@ -105,16 +105,17 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           architecture: x64
-      - uses: actions/download-artifact@v8
-        with:
-          name: windows-release
-          path: dist/assets
+      - name: Fetch and verify windows-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/fetch_artifact.py windows-release dist/assets
       - name: Test x64 package on Windows 11 Arm
         run: |
           python -m pip install "pytest>=8,<9" "pytest-cov>=7,<8" -r requirements.txt
@@ -127,13 +128,17 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@v7
         with:
-          name: windows-release
-          path: candidate
+          persist-credentials: false
+      - name: Fetch and verify windows-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/fetch_artifact.py windows-release candidate
       - name: Verify build outputs
         working-directory: candidate
         run: |
