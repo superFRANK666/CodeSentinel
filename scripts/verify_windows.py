@@ -20,7 +20,7 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def download(folder, checksum):
+def download(folder, checksum, preview=False):
     base = f"https://github.com/superFRANK666/CodeSentinel/releases/download/v{VERSION}/"
     for name in ("checksums.txt", "manifest.json", EXE, f"CodeSentinel-Windows-v{VERSION}.zip",
                  f"CodeSentinel-Setup-x64-v{VERSION}.exe"):
@@ -35,7 +35,19 @@ def download(folder, checksum):
                 time.sleep(3)
         if name == "checksums.txt":
             require(digest(folder / name) == checksum, "Public checksums differ from CI")
+        if preview:
+            verify_provenance(folder / name)
         print("Downloaded", name, flush=True)
+
+
+def verify_provenance(path):
+    repo = "superFRANK666/CodeSentinel"
+    subprocess.run([
+        "gh", "attestation", "verify", str(path), "--repo", repo,
+        "--signer-workflow", f"{repo}/.github/workflows/ci.yml",
+        "--source-digest", os.environ["GITHUB_SHA"], "--source-ref", "refs/heads/master",
+        "--deny-self-hosted-runners",
+    ], check=True)
 
 
 def verify_files(directory):
@@ -132,12 +144,17 @@ if __name__ == "__main__":
         stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = argparse.ArgumentParser()
     parser.add_argument("--public-checksum", help="Expected SHA256 of checksums.txt from the CI artifact")
-    parser.add_argument("--signed", action="store_true", help="Require embedded signatures and timestamps")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--preview", action="store_true", help="Require GitHub provenance for a public RC")
+    mode.add_argument("--signed", action="store_true", help="Require embedded signatures and timestamps")
     parser.add_argument("--desktop", choices=("10", "11"))
     args = parser.parse_args()
     if args.desktop:
         desktop(args.desktop)
-    if args.public_checksum and not args.signed:
+    if args.preview and (not args.public_checksum or "-rc." not in VERSION or
+                         os.environ.get("GITHUB_REF") != f"refs/tags/v{VERSION}"):
+        parser.error("Preview verification requires the exact release candidate tag and checksum")
+    if args.public_checksum and not (args.signed or args.preview):
         parser.error("Public releases require --signed")
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
@@ -145,5 +162,5 @@ if __name__ == "__main__":
         if args.public_checksum:
             assets = root / "download"
             assets.mkdir()
-            download(assets, args.public_checksum)
+            download(assets, args.public_checksum, args.preview)
         verify(assets, root, args.signed)

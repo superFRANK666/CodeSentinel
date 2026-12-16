@@ -1,0 +1,74 @@
+name: Stage GitHub-signed preview
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful master CI run ID for this RC
+        type: string
+        required: true
+permissions:
+  actions: read
+  contents: write
+  attestations: read
+concurrency: windows-release-draft
+jobs:
+  stage-preview:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Validate run and release channel
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e --arg sha "$GITHUB_SHA" '
+            .head_sha == $sha and .path == ".github/workflows/ci.yml" and
+            .event == "push" and .head_branch == "master" and .conclusion == "success"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs" | jq -e '
+            [.jobs[] | select(.conclusion=="success") | .name] | contains(["windows-client","provenance","wrapper-smoke"])'
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-release
+          path: candidate
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-provenance
+          path: proof
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+      - name: Verify Sigstore bundle and stage preview only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp proof/* candidate/provenance.sigstore.json
+          cd candidate
+          sha256sum --check checksums.txt
+          test "$(jq -er .commit manifest.json)" = "$GITHUB_SHA"
+          tag="v$(jq -er .version manifest.json)"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]
+          files=(CodeSentinel.exe "CodeSentinel-Windows-$tag.zip" "CodeSentinel-Setup-x64-$tag.exe" manifest.json checksums.txt)
+          for file in "${files[@]}"; do
+            gh attestation verify "$file" --bundle provenance.sigstore.json --repo "$GITHUB_REPOSITORY" \
+              --source-digest "$GITHUB_SHA" --source-ref refs/heads/master \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" --deny-self-hosted-runners
+          done
+          draft=$(gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" \
+            -f name="CodeSentinel $tag · Windows preview" -f body="$(cat ../RELEASE_NOTES.md)" \
+            -F prerelease=true -F draft=true -f make_latest=false --jq .id)
+          for file in "${files[@]}" provenance.sigstore.json; do
+            url="https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$draft/assets?name=$file"
+            remote=$(gh api --method POST "$url" -H 'Content-Type: application/octet-stream' --input "$file" --jq .digest)
+            test "$remote" = "sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            echo "$file $remote"
+          done
+          echo "Draft $draft ready"

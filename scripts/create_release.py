@@ -12,7 +12,7 @@ import tomllib
 from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"].replace("rc", "-rc.")
 DIST = ROOT / "dist"
 PAYLOAD = DIST / "portable"
 ASSETS = DIST / "assets"
@@ -36,7 +36,7 @@ def checksum_list(paths, base):
 
 def build():
     DIST.mkdir(exist_ok=True)
-    version = tuple(map(int, VERSION.split("."))) + (0,)
+    version = tuple(map(int, VERSION.partition("-")[0].split("."))) + (0,)
     info = DIST / "version.txt"
     info.write_text(f"""VSVersionInfo(
       ffi=FixedFileInfo({version}, {version}, 0x3F, 0, 0x40004, 1, 0, (0, 0)),
@@ -94,7 +94,8 @@ def package(signed=False):
     with ZipFile(archive, "w", compression=ZIP_DEFLATED) as zf:
         for path in sorted([*contents, internal]):
             zf.write(path, path.relative_to(PAYLOAD).as_posix())
-    subprocess.run([compiler, "/Qp", f"/DAppVersion={VERSION}", ROOT / "scripts/windows.iss"], check=True)
+    channel = ["/DPreview"] if "-rc." in VERSION else []
+    subprocess.run([compiler, "/Qp", *channel, f"/DAppVersion={VERSION}", f"/DFileVersion={VERSION.partition('-')[0]}.0", ROOT / "scripts/windows.iss"], check=True)
 
 
 def seal(signed=False):

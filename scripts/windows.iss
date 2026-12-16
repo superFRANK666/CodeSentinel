@@ -1,11 +1,16 @@
+#ifdef Preview
+#define Channel " Preview"
+#else
+#define Channel ""
+#endif
 [Setup]
-AppId=CodeSentinel.Windows.x64
-AppName=CodeSentinel
+AppId=CodeSentinel.Windows.x64{#Channel}
+AppName=CodeSentinel{#Channel}
 AppVersion={#AppVersion}
-VersionInfoVersion={#AppVersion}.0
+VersionInfoVersion={#FileVersion}
 AppPublisher=CodeSentinel Contributors
 AppPublisherURL=https://github.com/superFRANK666/CodeSentinel
-DefaultDirName={localappdata}\Programs\CodeSentinel
+DefaultDirName={localappdata}\Programs\CodeSentinel{#Channel}
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -23,4 +28,4 @@ Source: "..\dist\portable\*"; DestDir: "{app}"; Flags: ignoreversion recursesubd
 Source: "..\dist\portable\codesentinel.config.json"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
 
 [Icons]
-Name: "{userprograms}\CodeSentinel"; Filename: "{app}\CodeSentinel.exe"; WorkingDir: "{app}"
+Name: "{userprograms}\CodeSentinel{#Channel}"; Filename: "{app}\CodeSentinel.exe"; WorkingDir: "{app}"

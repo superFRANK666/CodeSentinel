@@ -7,6 +7,11 @@ All notable changes to CodeSentinel will be documented in this file.
 - Add publisher and timestamp checks for the Windows release pipeline and require separate Windows 10 and 11 client validation.
 - Write portable SHA-256 checksum lists with LF line endings.
 
+## 2.1.1-rc.1 - 2026-12-16
+
+- Verify GitHub build provenance for all Windows downloads and publish the Sigstore bundle.
+- Exercise the x64 installer on Windows 11 Arm and isolate preview installations from stable builds.
+
 ## [2.1.0] - 2026-12-16
 
 - Windows x64 per-user installer, portable ZIP, standalone executable and automatic SHA-256 verification.

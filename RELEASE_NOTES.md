@@ -1,18 +1,13 @@
-# CodeSentinel v2.1.1 · Windows x64
+## Windows x64 预发布版 / Preview
 
-推荐下载 **CodeSentinel-Setup-x64-v2.1.1.exe**，按当前用户安装，无需管理员权限。需要免安装完整工具包时请选择 **CodeSentinel-Windows-v2.1.1.zip**。独立 **CodeSentinel.exe** 包含核心扫描、快照和报告对比，CMD 和 PowerShell 包装器随安装包及 ZIP 提供。
+本版使用独立的安装目录和卸载项。可选安装包、便携 ZIP 或独立 EXE。GitHub 签名证明可验证构建来源。EXE 未嵌入 Authenticode 签名，Windows 仍可能显示“未知发布者”。请保留系统安全设置。Windows 10 尚未实机验证。
 
-- 正式发布前分别验证安装程序和独立程序的 Authenticode 签名、证书主体和时间戳。
-- Windows 10 和 11 桌面验证包括便携版、安装、中文路径、功能回归及卸载。
-- SHA-256 清单采用 LF 换行，兼容 Windows 和 macOS 校验工具。
-- 保持包装器协议与报告格式版本 2.0.0。包装器需要 PowerShell 7，核心 EXE 无需另装 Python。
+The installer uses a separate preview directory and uninstall entry. CI exercises the x64 package on Windows Server 2025 and Windows 11 Arm under x64 emulation. Windows 10 remains unverified. GitHub provenance covers the three downloads, manifest and checksum list. Windows may still show Unknown Publisher.
 
-Windows x64 users can choose the per-user installer, portable ZIP or standalone CLI. For the complete wrapper and examples use Setup or ZIP. Check downloads with SHA-256 against `checksums.txt`. Verify each Authenticode signature before installation. SmartScreen reputation is evaluated separately. User configuration and locally created reports can remain after uninstall.
+Download the installer and `provenance.sigstore.json` together. Verify with GitHub CLI before installing. Substitute the ZIP or standalone executable name to check another download.
 
 ```powershell
-Get-FileHash .\CodeSentinel-Setup-x64-v2.1.1.exe -Algorithm SHA256
-.\CodeSentinel.exe --version
-.\CodeSentinel.exe compare --help
+gh attestation verify .\CodeSentinel-Setup-x64-v2.1.1-rc.1.exe --repo superFRANK666/CodeSentinel --signer-workflow superFRANK666/CodeSentinel/.github/workflows/ci.yml --source-ref refs/heads/master --bundle .\provenance.sigstore.json
 ```
 
-[安装指南](https://github.com/superFRANK666/CodeSentinel/blob/v2.1.1/INSTALLATION.md) · [报告对比](https://github.com/superFRANK666/CodeSentinel/blob/v2.1.1/docs/report-review.md)
+[稳定版 / Stable release](https://github.com/superFRANK666/CodeSentinel/releases/latest)

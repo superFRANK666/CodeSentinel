@@ -1,14 +1,14 @@
-# CodeSentinel v2.1.1 — Installation Guide
+# CodeSentinel v2.1.1-rc.1 — Installation Guide
 
 ## Choose a Windows x64 download
 
-Download from [GitHub Releases](https://github.com/superFRANK666/CodeSentinel/releases/latest).
+Download from [GitHub Releases](https://github.com/superFRANK666/CodeSentinel/releases/tag/v2.1.1-rc.1).
 
-- **CodeSentinel-Setup-x64-v2.1.1.exe** installs the full package for your account. Launch from Start or open `%LOCALAPPDATA%\Programs\CodeSentinel`. Remove it from Installed apps. Configuration, caches and personal reports can remain in the folder.
-- **CodeSentinel-Windows-v2.1.1.zip** is portable. Extract the entire archive before opening the EXE.
+- **CodeSentinel-Setup-x64-v2.1.1-rc.1.exe** installs the full package for your account. Launch from Start or open `%LOCALAPPDATA%\Programs\CodeSentinel`. Remove it from Installed apps. Configuration, caches and personal reports can remain in the folder.
+- **CodeSentinel-Windows-v2.1.1-rc.1.zip** is portable. Extract the entire archive before opening the EXE.
 - **CodeSentinel.exe** runs the core CLI and interactive menu without Python. Choose Setup or ZIP for CMD, PowerShell, rules and examples.
 
-Compare the downloaded file's SHA-256 with the matching entry in the release's `checksums.txt`. For v2.1.1 releases, check both EXEs with Get-AuthenticodeSignature and verify the expected publisher before installation. CI candidates are unsigned and intended for isolated testing only. Use a trusted working directory. The EXE reports 2.1.1 with `--version` and the wrapper reports protocol 2.0.0 with `spec-version`.
+Compare the downloaded file's SHA-256 with the matching entry in the release's `checksums.txt`. The v2.1.1-rc.1 preview has GitHub build provenance and no Windows Authenticode signature. Windows may show Unknown publisher. See RELEASE_NOTES.md for verification commands. Use a trusted working directory. The EXE reports 2.1.1-rc.1 with `--version` and the wrapper reports protocol 2.0.0 with `spec-version`.
 
 ## Package Contents
 

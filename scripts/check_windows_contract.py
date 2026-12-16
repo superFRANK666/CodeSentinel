@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from create_release import ASSETS, EXE, signature
-from verify_windows import check_desktop
+from verify_windows import check_desktop, verify_provenance
 
 
 class WindowsContract(unittest.TestCase):
@@ -20,6 +20,18 @@ class WindowsContract(unittest.TestCase):
         ):
             with self.assertRaises(SystemExit):
                 check_desktop(version, kind, build)
+
+    def test_reject_invalid_provenance(self):
+        with patch.dict(os.environ, GITHUB_SHA="a" * 40), patch(
+            "verify_windows.subprocess.run", side_effect=subprocess.CalledProcessError(1, "gh")
+        ) as run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                verify_provenance(Path(EXE))
+            argv = run.call_args.args[0]
+            self.assertTrue(run.call_args.kwargs["check"])
+            self.assertEqual(argv[argv.index("--source-digest") + 1], "a" * 40)
+            self.assertEqual(argv[argv.index("--signer-workflow") + 1],
+                             "superFRANK666/CodeSentinel/.github/workflows/ci.yml")
 
     def test_missing_publisher_blocks_signing(self):
         with patch.dict(os.environ, WINDOWS_PUBLISHER=""):

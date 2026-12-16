@@ -1,6 +1,10 @@
 # Windows release procedure
 
-A push to master builds an **unsigned test candidate**. Only a signed build that passes both desktop jobs can enter the release draft workflow. The Windows Server CI job is useful for packaging and regression tests. It does not certify either desktop OS.
+A push to master builds an **unsigned test candidate**. For stable releases, only an Authenticode-signed build that passes both desktop jobs can enter the release draft workflow. The Windows Server CI job is useful for packaging and regression tests. It does not certify either desktop OS.
+
+## GitHub-attested preview
+
+Use a Python version such as `2.1.1rc1` and the corresponding tag `v2.1.1-rc.1`. Dispatch preview.yml on master with the successful push CI run ID. It verifies the build and creates a draft with a detached Sigstore bundle. Check the six asset hashes and publish with prerelease=true and make_latest=false. Dispatch verify-preview.yml on that tag with the SHA-256 of checksums.txt. Both runners must verify provenance before execution. GitHub attestations leave the Windows publisher unverified. Windows 10 still requires a client test for stable release.
 
 ## One-time provisioning
 
