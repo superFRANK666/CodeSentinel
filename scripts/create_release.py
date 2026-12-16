@@ -42,7 +42,7 @@ def build():
     version = tuple(map(int, VERSION.split("."))) + (0,)
     info = DIST / "version.txt"
     info.write_text(f"""VSVersionInfo(
-      ffi=FixedFileInfo(filevers={version}, prodvers={version}, filetype=1, OS=0x40004),
+      ffi=FixedFileInfo({version}, {version}, 0x3F, 0, 0x40004, 1, 0, (0, 0)),
       kids=[StringFileInfo([StringTable('040904B0', [
         StringStruct('ProductName', 'CodeSentinel'), StringStruct('FileDescription', 'CodeSentinel CLI'),
         StringStruct('OriginalFilename', '{EXE}'), StringStruct('FileVersion', '{VERSION}'),
