@@ -6,7 +6,7 @@
 
 ## Desktop preview · 2.2.0-rc.1
 
-The checkout adds a Chinese-language desktop alongside the CLI. With Python 3.10+ and Tk, run `python -m pip install .` and `codesentinel --gui`. On Windows, use the Start menu shortcut from the new build. The stable downloads above predate this interface. See [first scan](examples/getting-started.md).
+The checkout adds a Chinese-language desktop alongside the CLI. With Python 3.10+ and Tk, run `python -m pip install .` and `codesentinel --gui`. On Windows, use the Start menu shortcut from the new build. The stable downloads above predate this interface. See [first scan](examples/getting-started.md). Switch themes in the sidebar, use Alt+1 through Alt+4 to navigate, and press Ctrl+F (⌘F on macOS) to search the report history. Offline HTML reports follow your browser’s color preference.
 
 CodeSentinel scans your codebase for security vulnerabilities, hardcoded secrets, and dependency risks. It outputs normalized, machine-readable reports in multiple formats with deterministic exit codes designed for CI/CD integration.
 

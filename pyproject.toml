@@ -70,7 +70,7 @@ Changelog = "https://github.com/superFRANK666/CodeSentinel/blob/main/CHANGELOG.m
 py-modules = ["main"]
 
 [tool.setuptools.package-data]
-"src.application.review" = ["review.html", "theme.css"]
+"src.application.review" = ["review.html", "theme.css", "scan.css", "scan.js"]
 "src.infrastructure" = ["eslint-rules.json", "eslint-runner.cjs"]
 
 [tool.setuptools.packages.find]

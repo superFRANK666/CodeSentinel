@@ -3,4 +3,16 @@
 body{margin:0;background:var(--wash);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
 button,select,input{font:inherit;color:inherit}
 :focus-visible{outline:3px solid var(--focus);outline-offset:3px}
-@media print{body{background:white}button,.toolbar{display:none!important}}
+@media print{body{background:white}button:not(.level):not(.metric),.toolbar{display:none!important}}
+:root{--accent:#087567;--muted:#e5f6f2;--nav:#122d42;--mint:#64e6ca;--soft:#f7f9fc}
+button,select,summary{cursor:pointer}
+button,select,input{accent-color:var(--accent)}
+@media(prefers-reduced-motion:no-preference){
+  button,summary,td,select{transition:background-color .16s,border-color .16s,box-shadow .16s,color .16s}
+  button:enabled:active{transform:translateY(1px)}
+  .bar i,.meter span{transform-origin:left;animation:reveal .4s ease-out}
+  @keyframes reveal{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+}
+@media screen and (prefers-color-scheme:dark){
+  :root{color-scheme:dark;--ink:#eef6ff;--dim:#afc1d5;--line:#34475d;--wash:#0c1624;--paper:#18273a;--blue:#64e6ca;--focus:#8cb5ff;--muted:#193e42;--soft:#142234}
+}

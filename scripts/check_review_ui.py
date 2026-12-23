@@ -45,6 +45,43 @@ def check_contracts(temp):
         review.validate(json.loads(result.stdout))
 
 
+def check_scan_page(page, temp):
+    source = Path(temp) / "scan"
+    source.mkdir()
+    (source / "sample.py").write_text("x = 1")
+    (source / "partial.py").write_text("def (")
+    output = Path(temp) / "scan.html"
+    result = subprocess.run([sys.executable, ROOT / "main.py", source, "--no-cache", "-f", "html", "-o", output],
+                            cwd=temp, capture_output=True, timeout=30)
+    assert result.returncode == 1 and output.exists(), result.stderr
+    page.goto(output.as_uri())
+    for theme in ("light", "dark"):
+        page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+        for width in (320, 390, 768, 1280):
+            page.set_viewport_size({"width": width, "height": 820})
+            assert page.evaluate("document.body.scrollWidth <= window.innerWidth"), (theme, width)
+    rows = page.locator(".file-result:visible")
+    assert rows.count() == 2 and "扫描不完整" in page.locator(".risk").inner_text()
+    page.fill("#query", "sample")
+    assert rows.count() == 1
+    page.click("[data-level=critical]")
+    assert page.is_visible("#empty")
+    page.click("#reset")
+    page.check("#attention")
+    assert rows.count() == 1 and "partial.py" in rows.first.inner_text()
+    page.click("#reset")
+    page.click("#expand")
+    assert page.locator("details[open]").count() == 2
+    page.click("#expand")
+    page.evaluate("window.dispatchEvent(new Event('beforeprint'))")
+    assert page.locator("details[open]").count() == 2
+    page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+    assert page.locator("details[open]").count() == 0
+    page.emulate_media(media="print")
+    assert page.locator(".level:visible").count() == 4
+    assert not page.is_visible("#filters")
+
+
 def main():
     with tempfile.TemporaryDirectory() as temp, sync_playwright() as playwright:
         check_contracts(temp)
@@ -135,6 +172,7 @@ def main():
         page.reload()
         assert rows.count() == 0 and not page.is_visible("#gate-filter")
         assert "src/account" not in page.content()
+        check_scan_page(page, temp)
         assert not errors, errors
         browser.close()
         print("Offline UI passed: responsive layout, filters, paging, print, no JS and aggregate mode")

@@ -1,0 +1,78 @@
+body{overflow-wrap:anywhere}
+.wrap{max-width:1152px;width:92%;margin:auto}
+header{background:var(--nav);color:white}
+header .wrap,.heading,.toolbar,.identity,.subhead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header .wrap,.heading{justify-content:space-between}
+header .wrap{min-height:66px}
+.identity{font-size:19px;font-weight:700;letter-spacing:-.5px}
+.identity svg{width:29px;height:34px}
+.offline{color:#b4d9de;font-size:13px}
+.heading{margin:28px 0 20px}
+h1,h2,h3,h4,p{margin:0}
+h1{font-size:28px;letter-spacing:-.7px}
+h2{font-size:18px;margin:26px 0 14px}
+.subhead,small,.meta,output{font-size:13px;color:var(--dim)}
+.subhead{margin-top:5px;gap:4px 20px}
+.risk,.severity-badge{background:var(--muted);color:var(--blue);padding:6px 12px;border-radius:9px;font-weight:600}
+.high-risk{background:#ffe8ed;color:#aa203c}
+.medium-risk,.incomplete{background:#fff0d8;color:#804108}
+.overview,.file-result,.recommendation{border:1px solid var(--line);border-radius:var(--radius);background:var(--paper);box-shadow:var(--shadow)}
+.stats,.severity-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.stats{padding:24px}
+.stats div{padding-left:16px;border-left:1px solid var(--line)}
+.stats div:first-child{border:0;padding-left:0}
+.stats strong{display:block;font-size:32px;line-height:1.35}
+.stats span{color:var(--dim)}
+.meta{padding:0 24px 18px}
+.severity-grid{border-top:1px solid var(--line);padding:16px}
+.critical,.severity-critical{--tone:#c1375b}
+.high,.severity-high{--tone:#e56b38}
+.medium,.severity-medium{--tone:#d19721}
+.low,.severity-low{--tone:#209e92}
+button,input,select{border:1px solid var(--line);border-radius:9px;padding:9px 13px;background:var(--paper)}
+button:enabled:hover,select:hover,button[aria-pressed=true]{border-color:var(--blue);color:var(--blue);background:var(--muted)}
+.level{width:100%;text-align:left;padding:12px;border-color:transparent;background:var(--soft);color:var(--ink);opacity:1}
+.level:disabled{cursor:default}
+.level b{float:right}
+.level:before{content:"";display:inline-block;background:var(--tone);width:9px;height:9px;margin-right:8px;border-radius:50%}
+.meter{display:block;height:6px;background:var(--line);overflow:hidden;border-radius:4px;margin-top:12px}
+.meter span{display:block;height:100%;background:var(--tone);border-radius:4px}
+.toolbar{margin-bottom:16px}
+.toolbar[hidden]{display:none}
+input[type=search]{flex:1;min-width:150px}
+input[type=checkbox]{vertical-align:middle;width:16px;height:16px}
+#print{background:var(--accent);color:white}
+.file-result{margin:10px 0;overflow:hidden}
+summary{padding:16px 20px;font-weight:600}
+summary:hover{background:var(--muted)}
+summary:focus-visible{outline-offset:-4px}
+.file-result>p,.file-result>h4{padding:8px 20px}
+.file-result>p{padding-bottom:15px}
+.file-result>p:not(.incomplete){color:var(--dim)}
+.vulnerability,.recommendation{padding:17px 20px}
+.vulnerability{margin:8px 18px 18px;border-radius:8px;border-left:4px solid var(--tone);background:var(--soft)}
+.vulnerability p{margin:10px 0 0}
+.severity-badge{font-size:12px;padding:3px 8px;color:var(--ink);background:var(--paper)}
+.code-snippet{white-space:pre-wrap;background:#122338;color:#c5f5ee;border-radius:8px;font:13px/1.7 ui-monospace,monospace;padding:14px;margin-top:12px}
+.recommendation{margin:8px 0}
+#empty{text-align:center;color:var(--dim);padding:30px}
+main{padding-bottom:48px}
+@media(max-width:720px){
+  .stats,.severity-grid{grid-template-columns:repeat(2,minmax(0,1fr));padding:14px;gap:12px}
+  .stats div{padding:0;border:0}
+  .stats strong{font-size:26px}
+  .meta{padding:0 14px 12px}
+  h1{font-size:23px}
+  .heading{margin:18px 0}
+  .toolbar{gap:8px}
+  .toolbar input[type=search]{flex-basis:100%;font-size:16px}
+  .vulnerability{margin:8px;padding:12px}
+  summary{padding:14px}
+}
+@media print{
+  .wrap{width:100%}
+  header{background:white;color:black}.offline{display:none}
+  .overview,.vulnerability,summary{break-inside:avoid}
+  .file-result{overflow:visible}
+  .meter,.code-snippet{print-color-adjust:exact}
+}

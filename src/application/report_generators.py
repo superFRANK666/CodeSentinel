@@ -728,6 +728,17 @@ class HtmlReportGenerator(BaseReportGenerator):
         current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         analysis_engine = results.get("scan_summary", {}).get("analysis_engine", "混合分析")
 
+        css = files("src.application.review")
+        cards = []
+        for key, name in self.severity_names.items():
+            info = stats["severity_breakdown"].get(key, {"count": 0, "percentage": 0})
+            cards.append(
+                f'<button class="level {key}" data-level="{key}" disabled aria-pressed="false">'
+                f'{name}<b>{info["count"]}</b><span class="meter"><span style="width:{info["percentage"]}%">'
+                '</span></span></button>'
+            )
+        engine = {"multi_language": "本地扫描", "local": "本地扫描", "ai": "AI 分析",
+                  "hybrid": "混合分析"}.get(str(analysis_engine), str(analysis_engine))
         html = f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -735,220 +746,44 @@ class HtmlReportGenerator(BaseReportGenerator):
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>扫描报告 · CodeSentinel</title>
     <style>
-        {files("src.application.review").joinpath("theme.css").read_text(encoding="utf-8")}
-        body {{
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            line-height: 1.6;
-            color: #333;
-            max-width: 1200px;
-            margin: 0 auto;
-            padding: 20px;
-            background-color: #f5f5f5;
-        }}
-        .container {{
-            background: white;
-            border-radius: 8px;
-            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
-            padding: 30px;
-        }}
-        h1, h2, h3 {{
-            color: #2c3e50;
-            border-bottom: 2px solid #ecf0f1;
-            padding-bottom: 10px;
-        }}
-        .summary-grid {{
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-            gap: 20px;
-            margin: 20px 0;
-        }}
-        .summary-card {{
-            background: #f8f9fa;
-            padding: 20px;
-            border-radius: 8px;
-            border-left: 4px solid #3498db;
-        }}
-        .summary-card.high-risk {{
-            border-left-color: #e74c3c;
-            background: #fdf2f2;
-        }}
-        .summary-card.medium-risk {{
-            border-left-color: #f39c12;
-            background: #fef9f3;
-        }}
-        .summary-card.low-risk {{
-            border-left-color: #27ae60;
-            background: #f0f9f0;
-        }}
-        .vulnerability {{
-            background: #fff;
-            border: 1px solid #e1e8ed;
-            border-radius: 6px;
-            padding: 20px;
-            margin: 15px 0;
-            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-        }}
-        .vulnerability.critical {{
-            border-left: 4px solid #e74c3c;
-        }}
-        .vulnerability.high {{
-            border-left: 4px solid #e67e22;
-        }}
-        .vulnerability.medium {{
-            border-left: 4px solid #f39c12;
-        }}
-        .vulnerability.low {{
-            border-left: 4px solid #27ae60;
-        }}
-        .code-snippet {{
-            background: #f4f4f4;
-            border: 1px solid #ddd;
-            border-radius: 4px;
-            padding: 10px;
-            font-family: 'Courier New', monospace;
-            font-size: 14px;
-            overflow-x: auto;
-            margin: 10px 0;
-        }}
-        .recommendation {{
-            background: #e8f4fd;
-            border-left: 4px solid #3498db;
-            padding: 15px;
-            margin: 10px 0;
-            border-radius: 4px;
-        }}
-        .stats-table {{
-            width: 100%;
-            border-collapse: collapse;
-            margin: 20px 0;
-        }}
-        .stats-table th, .stats-table td {{
-            padding: 12px;
-            text-align: left;
-            border-bottom: 1px solid #ddd;
-        }}
-        .stats-table th {{
-            background-color: #f8f9fa;
-            font-weight: 600;
-        }}
-        .severity-badge {{
-            display: inline-block;
-            padding: 4px 8px;
-            border-radius: 12px;
-            font-size: 12px;
-            font-weight: 600;
-            text-transform: uppercase;
-        }}
-        .severity-critical {{ background: #e74c3c; color: white; }}
-        .severity-high {{ background: #e67e22; color: white; }}
-        .severity-medium {{ background: #f39c12; color: white; }}
-        .severity-low {{ background: #27ae60; color: white; }}
-        .progress-bar {{
-            background: #ecf0f1;
-            border-radius: 10px;
-            height: 20px;
-            overflow: hidden;
-            margin: 10px 0;
-        }}
-        .progress-fill {{
-            height: 100%;
-            background: linear-gradient(90deg, #27ae60, #f39c12, #e74c3c);
-            transition: width 0.3s ease;
-        }}
-        body {{ background: var(--wash); color: var(--ink); overflow-wrap: anywhere; }}
-        .container {{ border-top: 6px solid #086b67; }}
-        .summary-card:first-child {{ border-left-color: var(--blue); }}
-        .toolbar:not([hidden]) {{ display: flex; gap: 1rem; align-items: center; flex-wrap: wrap;
-                    padding: 1rem; background: #e9f4f3; border-radius: 8px; }}
-        .toolbar input[type=search] {{ min-width: 0; flex: 1; padding: .6rem;
-                    border: 1px solid #577681; border-radius: 6px; font: inherit; }}
-        .toolbar button, .toolbar select {{ background:white; border:1px solid var(--line); padding:8px; border-radius:6px; }}
-        .file-result summary {{ cursor: pointer; font-weight: 600; }}
-        .incomplete {{ color: #962c14; font-weight: 600; }}
-        .code-snippet {{ white-space: pre-wrap; }}
-        .stats-table {{ overflow-x: auto; }}
-        @media(max-width: 600px) {{
-            body, .container {{ padding: 10px; }}
-            .summary-grid {{ grid-template-columns: 1fr; }}
-            h1 {{ font-size: 1.4rem; }}
-        }}
+        {css.joinpath("theme.css").read_text(encoding="utf-8")}
+        {css.joinpath("scan.css").read_text(encoding="utf-8")}
     </style>
 </head>
 <body>
-    <div class="container">
-        <h1>CodeSentinel · 代码安全审计报告</h1>
-        <p><strong>生成时间:</strong> {current_time}</p>
-        <p><strong>分析引擎:</strong> {escape(str(analysis_engine))}</p>
-
-        <div class="summary-grid">
-            <div class="summary-card">
-                <h3>扫描统计</h3>
-                <p><strong>文件数:</strong> {stats['total_files']}</p>
-                <p><strong>未完成:</strong> {stats['failed_files']}　<strong>命中缓存:</strong> {stats['cache_hits']}</p>
-                <p><strong>漏洞数:</strong> {stats['total_vulnerabilities']}</p>
-                <p><strong>扫描时间:</strong> {stats['scan_time']}秒</p>
-            </div>
-            <div class="summary-card {self._get_risk_css_class(stats['risk_assessment'])}">
-                <h3>风险等级</h3>
-                <p><strong>{stats['risk_assessment']}</strong></p>
-                <p>问题文件: {stats['files_with_issues']}</p>
-            </div>
+<header><div class="wrap">
+    <div class="identity"><svg viewBox="0 0 32 36" aria-hidden="true">
+    <path fill="#64e6ca" d="M16 1 30 6v10c0 9-7 15-14 19C9 31 2 25 2 16V6z"/>
+    <path d="m9 17 5 5 9-10" stroke="#122d42" fill="none" stroke-width="3"/></svg>CodeSentinel</div>
+    <span class="offline">离线报告</span>
+</div></header>
+<main class="wrap">
+    <div class="heading">
+        <div><h1>代码安全审计报告</h1>
+        <div class="subhead"><span>{current_time}</span><span>{escape(engine)}</span></div></div>
+        <div class="risk {self._get_risk_css_class(stats['risk_assessment'])}">{stats['risk_assessment'].rstrip('.')}</div>
+    </div>
+    <section class="overview" aria-label="扫描统计">
+        <div class="stats">
+            <div><span>扫描文件</span><strong>{stats['total_files']}</strong></div>
+            <div><span>发现问题</span><strong>{stats['total_vulnerabilities']}</strong></div>
+            <div><span>问题文件</span><strong>{stats['files_with_issues']}</strong></div>
+            <div><span>未完成</span><strong>{stats['failed_files']}</strong></div>
         </div>
-
-        <h2>漏洞分布</h2>
-        <div class="stats-table">
-            <table>
-                <thead>
-                    <tr>
-                        <th>严重度</th>
-                        <th>数量</th>
-                        <th>百分比</th>
-                        <th>分布图</th>
-                    </tr>
-                </thead>
-                <tbody>
+        <div class="meta">耗时 {stats['scan_time']} 秒　·　命中缓存 {stats['cache_hits']} 个文件</div>
+        <div class="severity-grid" role="group" aria-label="按风险级别筛选文件">{''.join(cards)}</div>
+    </section>
+    <h2>文件明细</h2>
+    <div class="toolbar" hidden id="filters">
+        <input id="query" type="search" aria-label="搜索文件或规则" placeholder="搜索文件或规则">
+        <label><input type="checkbox" id="attention"> 仅问题或未完成文件</label>
+        <button id="reset" type="button">重置</button>
+        <button id="expand" type="button">展开全部</button>
+        <button id="print" type="button">打印报告</button>
+        <output id="count" aria-live="polite"></output>
+    </div>
+    <p id="empty" hidden>未找到匹配文件，请调整筛选条件。</p>
 """
-
-        # 添加漏洞分布表
-        for severity, info in stats["severity_breakdown"].items():
-            if info["count"] > 0:
-                emoji = self.severity_colors.get(severity, "⚪")
-                name = self.severity_names.get(severity, severity)
-                percentage = info["percentage"]
-                bar_width = int(percentage * 2)
-
-                html += f"""
-                    <tr>
-                        <td>{emoji} {name}</td>
-                        <td>{info['count']}</td>
-                        <td>{percentage:.1f}%</td>
-                        <td>
-                            <div class="progress-bar">
-                                <div class="progress-fill" style="width: {bar_width}px;"></div>
-                            </div>
-                        </td>
-                    </tr>
-"""
-
-        html += """
-                </tbody>
-            </table>
-        </div>
-
-        <h2>详细分析结果</h2>
-        <div class="toolbar" hidden id="filters">
-            <label for="query">文件路径</label>
-            <input id="query" type="search" placeholder="输入文件名筛选">
-            <label><input type="checkbox" id="attention"> 仅显示有问题或未完成的文件</label>
-            <select id="risk" aria-label="按文件风险筛选"><option value="">所有级别</option>
-                <option value="critical">严重</option><option value="high">高危</option>
-                <option value="medium">中危</option><option value="low">低危</option></select>
-            <button id="reset" type="button">重置</button>
-            <button id="print" type="button">打印报告</button>
-            <output id="count" aria-live="polite"></output>
-        </div>
-"""
-
         # 添加详细的漏洞信息
         for i, file_result in enumerate(file_results, 1):
             html += self._generate_html_file_section(file_result, i)
@@ -956,34 +791,10 @@ class HtmlReportGenerator(BaseReportGenerator):
         # 添加安全建议
         html += self._generate_html_recommendations_section(file_results)
 
-        html += """
-    </div>
+        html += f"""
+    </main>
     <script>
-    const rows = [...document.querySelectorAll('details.file-result')];
-    const query = document.getElementById('query');
-    const attention = document.getElementById('attention');
-    const filters = document.getElementById('filters');
-    const risk = document.getElementById('risk');
-    document.getElementById('reset').onclick = () => {
-        query.value = risk.value = '';
-        attention.checked = false;
-        filterFiles();
-    };
-    document.getElementById('print').onclick = () => window.print();
-    function filterFiles() {
-        const term = query.value.trim().toLowerCase();
-        let count = 0;
-        for (const row of rows) {
-            row.hidden = (risk.value && !row.querySelector('.vulnerability.' + risk.value)) ||
-                         (attention.checked && row.dataset.state === 'clean') ||
-                         !row.querySelector('summary span').textContent.toLowerCase().includes(term);
-            if (!row.hidden) count++;
-        }
-        document.getElementById('count').textContent = count + ' / ' + rows.length + ' 个文件';
-    }
-    filters.hidden = false;
-    filters.addEventListener('input', filterFiles);
-    filterFiles();
+    {css.joinpath("scan.js").read_text(encoding="utf-8")}
     </script>
 </body>
 </html>
@@ -1029,7 +840,7 @@ class HtmlReportGenerator(BaseReportGenerator):
 
             for severity, vuln_list in vuln_by_severity.items():
                 if vuln_list:
-                    section += f"<h4>{self._format_severity(vuln_list[0].severity)} 漏洞 ({len(vuln_list)}个)</h4>"
+                    section += f"<h4>{self.severity_names.get(severity, severity)} · {len(vuln_list)} 个问题</h4>"
                     for vuln in vuln_list:
                         section += self._generate_html_vulnerability(vuln)
 
@@ -1042,7 +853,7 @@ class HtmlReportGenerator(BaseReportGenerator):
         <div class="vulnerability {vuln.severity.value}">
             <h4>{escape(str(vuln.type))} (第{escape(str(vuln.line))}行)</h4>
             <p><strong>严重度:</strong> <span class="severity-badge severity-{vuln.severity.value}">
-                {self._format_severity(vuln.severity)}
+                {self.severity_names.get(vuln.severity.value, vuln.severity.value)}
             </span></p>
             <p><strong>置信度:</strong> {vuln.confidence:.1%}</p>
             <p><strong>描述:</strong> {escape(str(vuln.description))}</p>

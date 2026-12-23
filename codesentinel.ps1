@@ -2270,10 +2270,10 @@ function Format-ReadableReport($report, [string]$kind) {
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CodeSentinel</title><style>
 $theme
-body{font:16px/1.55 system-ui;color:#162d46;margin:3vw auto;padding:1rem;max-width:72rem;background:var(--wash,#f3f6fa)}
-h1{border-top:6px solid #086b67;padding-top:1rem}div{overflow:auto}
+body{font:16px/1.55 system-ui;color:var(--ink,#162d46);margin:3vw auto;padding:1rem;max-width:72rem;background:var(--wash,#f3f6fa)}
+h1{border-top:6px solid #086b67;padding-top:1rem}div{overflow:auto;border:1px solid var(--line,#dce4ec);border-radius:14px;background:var(--paper,white)}
 table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:.8rem;overflow-wrap:anywhere;min-width:7rem}
-th{background:#16364b;color:white}tr:nth-child(even){background:#eef5f6}
+th{background:#16364b;color:white}tr:nth-child(even){background:var(--soft,#eef5f6)}tbody tr:hover{background:var(--muted,#e5f6f2)}
 details{margin-top:2rem}summary{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </style><h1>CodeSentinel</h1><p>$title</p><div><table><thead><tr><th>$($columns -join '</th><th>')</th></tr></thead>
 <tbody>$($body -join '')</tbody></table></div><details><summary>Full report (JSON)</summary><pre>$details</pre></details></html>

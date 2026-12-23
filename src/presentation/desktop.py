@@ -1,5 +1,6 @@
 """Tk desktop front end. All scan work stays outside the event loop."""
 
+from dataclasses import replace
 import os
 from pathlib import Path
 import shutil
@@ -12,38 +13,17 @@ import webbrowser
 from src.application.workspace import Job, LEVELS, MODES, Preferences, history, storage
 from src.version import VERSION
 
-INK, DIM, NAV = "#15273e", "#54687c", "#102338"
-WASH, PAPER, EDGE = "#f3f6fa", "#ffffff", "#dce4ec"
-TEAL, MINT = "#08756b", "#64e0c1"
-FONT = {"win32": "Microsoft YaHei UI", "darwin": "PingFang SC"}.get(sys.platform, "sans-serif")
+from .widgets import Action, FONT, MINT, NAV, WHITE, Palette, Radar, bind_variable, icon, panel
 
 
 def frame(parent, color=None, **kwargs):
     return tk.Frame(parent, bg=color or parent["bg"], **kwargs)
 
 
-def label(parent, text, size=14, color=INK, bold=False, **opts):
-    return tk.Label(parent, text=text, fg=color, bg=parent["bg"], anchor="w", justify="left",
+def label(parent, text, size=14, color=None, bold=False, **opts):
+    return tk.Label(parent, text=text, fg=color or parent.winfo_toplevel().palette.ink,
+                    bg=parent["bg"], anchor="w", justify="left", padx=0, pady=0,
                     font=(FONT, -size, "bold" if bold else "normal"), **opts)
-
-
-def button(parent, text, action, primary=False, nav=False):
-    bg, fg = (TEAL, PAPER) if primary else ((NAV, "#c8d5e3") if nav else ("#eaf0f6", INK))
-    item = label(parent, text, color=fg, bold=True, padx=15, pady=9, takefocus=True,
-                 cursor="hand2", highlightthickness=2, highlightcolor=MINT)
-    item.configure(bg=bg, highlightbackground=bg, anchor="w" if nav else "center")
-    hover = "#075b55" if primary else ("#203e58" if nav else "#dbe7f2")
-    item.bind("<Enter>", lambda e: item.configure(bg=hover))
-    item.bind("<Leave>", lambda e: item.configure(bg=bg))
-    for event in ("<ButtonRelease-1>", "<Return>", "<space>"):
-        item.bind(event, lambda e: action())
-    return item
-
-
-def panel(parent):
-    box = frame(parent, PAPER, highlightbackground=EDGE, highlightthickness=1, padx=22, pady=18)
-    box.pack(fill="x", pady=(0, 16))
-    return box
 
 
 def combo(parent, variable, values, width=15):
@@ -57,75 +37,158 @@ class Desktop:
     def __init__(self, root, home):
         self.root, self.home = root, home
         root.title("CodeSentinel")
-        root.geometry("1030x670")
+        root.geometry("1100x740")
         root.minsize(840, 580)
-        root.configure(bg=WASH)
         root.protocol("WM_DELETE_WINDOW", self.close)
-        style = ttk.Style(root)
-        if "clam" in style.theme_names():
-            style.theme_use("clam")
-        style.configure("Treeview", font=(FONT, -14), rowheight=36, background=PAPER,
-                        fieldbackground=PAPER, foreground=INK, borderwidth=0)
-        style.configure("Treeview.Heading", font=(FONT, -13, "bold"), foreground=INK,
-                        background="#e4ecf3", padding=8, relief="flat")
-        style.map("Treeview", background=[("selected", "#d6f4ed")], foreground=[("selected", "#075b55")])
-        style.configure("TCombobox", padding=6, bordercolor=EDGE, arrowsize=14)
-        style.map("TCombobox", fieldbackground=[("readonly", PAPER)], foreground=[("readonly", INK)])
-        style.configure("TCheckbutton", font=(FONT, -14), background=PAPER, foreground=INK)
-        style.configure("Horizontal.TProgressbar", background=TEAL, troughcolor=EDGE)
         self.target = tk.StringVar(root)
         self.mode = tk.StringVar(root, "本地扫描")
         self.prefs = Preferences.load(home)
+        self.workers = tk.StringVar(root, str(self.prefs.workers))
+        self.cache = tk.BooleanVar(root, self.prefs.cache)
+        self.level = tk.StringVar(root, self.prefs.severity)
+        self.query = tk.StringVar(root)
+        self.state = tk.StringVar(root, "全部状态")
+        self.notice = tk.StringVar(root, "就绪")
         self.job = None
         self.closing = False
-        self.notice = tk.StringVar(root, "就绪")
-        rail = frame(root, NAV, width=194)
-        rail.pack(side="left", fill="y")
-        rail.pack_propagate(False)
-        logo = tk.Canvas(rail, width=190, height=98, bg=NAV, highlightthickness=0)
+        self.rail = frame(root, NAV, width=190)
+        self.rail.pack(side="left", fill="y")
+        self.rail.pack_propagate(False)
+        logo = tk.Canvas(self.rail, width=188, height=88, bg=NAV, highlightthickness=0)
         logo.pack()
-        logo.create_polygon(22, 38, 36, 32, 50, 38, 48, 54, 36, 64, 24, 54,
-                            outline=MINT, fill="", width=2)
-        logo.create_line(29, 47, 34, 52, 43, 42, width=2, fill=MINT)
-        logo.create_text(60, 48, text="CodeSentinel", font=(FONT, -17, "bold"), fill=PAPER, anchor="w")
-        self.nav = frame(rail)
+        logo.create_polygon(20, 34, 35, 28, 50, 34, 48, 51, 35, 62, 22, 51, fill=MINT)
+        logo.create_line(27,43,33,49,43,38,fill=NAV,width=3,joinstyle="round")
+        logo.create_text(59, 45, text="CodeSentinel", font=(FONT, -17, "bold"), fill=WHITE, anchor="w")
+        frame(self.rail, "#27364a", height=1).pack(fill="x", padx=18)
+        label(self.rail, "工作区", 12, "#95a9c0", True).pack(anchor="w", padx=26, pady=(27,10))
+        self.nav = frame(self.rail)
         self.nav.pack(fill="x", padx=12)
-        label(rail, "v" + VERSION, 13, "#a3bbce").pack(side="bottom", anchor="w", padx=26, pady=25)
-        main = frame(root, WASH, padx=30, pady=22)
-        main.pack(fill="both", expand=True)
-        bar = frame(main)
+        label(self.rail, "v" + VERSION, 12, "#a3bbce").pack(side="bottom", anchor="w", padx=26, pady=22)
+        self.theme = frame(self.rail)
+        self.theme.pack(fill="x", side="bottom", padx=12)
+        self.main = frame(root, NAV, padx=26, pady=18)
+        self.main.pack(fill="both", expand=True)
+        self.apply_theme(0)
+        root.bind("<Control-f>", self.find)
+        if sys.platform == "darwin":
+            root.bind("<Command-f>", self.find)
+        for i in range(4):
+            root.bind(f"<Alt-Key-{i+1}>", lambda e, n=i: self.show(n))
+
+    def find(self, event):
+        if self.page != 1:
+            self.show(1)
+        self.search.focus_set()
+        self.search.selection_range(0, "end")
+        return "break"
+
+    def toggle_theme(self):
+        prefs = replace(self.prefs, dark=not self.prefs.dark)
+        try:
+            prefs.save(self.home)
+        except OSError as error:
+            return messagebox.showerror("无法保存主题", str(error))
+        selected = self.tree.selection() if self.page == 1 else ()
+        if self.job:
+            self.progress.stop()
+        self.prefs = prefs
+        self.apply_theme(self.page)
+        if selected and all(self.tree.exists(i) for i in selected):
+            self.tree.selection_set(selected)
+
+    def apply_theme(self, page):
+        for area in (self.main, self.theme):
+            for widget in area.winfo_children():
+                widget.destroy()
+        p = self.root.palette = Palette(self.prefs.dark)
+        self.main.configure(bg=p.bg)
+        Action(self.theme, "切换浅色" if p.dark else "切换深色",
+               self.toggle_theme, "nav", "moon").pack(fill="x")
+        style = ttk.Style(self.root)
+        if "clam" in style.theme_names():
+            style.theme_use("clam")
+        style.configure("Treeview", font=(FONT, -14), rowheight=42, background=p.paper,
+                        fieldbackground=p.paper, foreground=p.ink, borderwidth=0)
+        style.configure("Treeview.Heading", font=(FONT, -13, "bold"), foreground=p.dim,
+                        background=p.bg, padding=9, relief="flat")
+        style.map("Treeview", background=[("selected", p.tint)], foreground=[("selected", p.accent)])
+        style.configure("Vertical.TScrollbar", background=p.line, troughcolor=p.bg, arrowcolor=p.dim,
+                        bordercolor=p.bg, lightcolor=p.line, darkcolor=p.line)
+        style.configure("TCombobox", padding=6, bordercolor=p.line, arrowsize=14,
+                        background=p.paper, arrowcolor=p.ink, selectbackground=p.paper, selectforeground=p.ink)
+        style.map("TCombobox", fieldbackground=[("readonly", p.paper)], foreground=[("readonly", p.ink)])
+        style.configure("Horizontal.TProgressbar", background="#139c86", troughcolor=p.line)
+        bar = frame(self.main)
         bar.pack(fill="x", side="bottom")
-        label(bar, "", 13, DIM, textvariable=self.notice, wraplength=485).pack(side="left")
-        self.stop = button(bar, "取消任务", self.cancel)
-        self.progress = ttk.Progressbar(bar, mode="indeterminate", length=98)
-        self.body = frame(main)
-        self.body.pack(fill="both", expand=True)
-        self.show(0)
+        self.stop = Action(bar, "取消任务", self.cancel, "danger", "close")
+        self.progress = ttk.Progressbar(bar, mode="indeterminate", length=100)
+        label(bar, "", 12, p.dim, textvariable=self.notice, wraplength=335).pack(side="left")
+        if self.job:
+            self.busy()
+        self.viewport = tk.Canvas(self.main, bg=p.bg, highlightthickness=0, bd=0)
+        self.scrollbar = ttk.Scrollbar(self.main, command=self.viewport.yview)
+        self.viewport.configure(yscrollcommand=self.scrollbar.set)
+        self.viewport.pack(fill="both", expand=True, side="left")
+        self.body = frame(self.viewport)
+        self.window = self.viewport.create_window(0, 0, window=self.body, anchor="nw")
+        self.viewport.bind("<Configure>", self.layout)
+        self.body.bind("<Configure>", self.layout)
+        self.root.bind("<MouseWheel>", self.wheel)
+        self.root.bind("<Button-4>", self.wheel)
+        self.root.bind("<Button-5>", self.wheel)
+        self.show(page)
+
+    def wheel(self, event):
+        if self.scrollbar.winfo_ismapped() and not isinstance(event.widget, ttk.Combobox):
+            step = -1 if event.num == 4 or event.delta > 0 else 1
+            self.viewport.yview_scroll(step, "units")
+
+    def layout(self, event=None):
+        height = self.viewport.winfo_height()
+        if height < 2:
+            return
+        compact = height < 590
+        for panel_box, pad in self.body.panels:
+            if panel_box.winfo_exists():
+                panel_box.pack_configure(pady=7 if compact else pad)
+                panel_box.master.pack_configure(pady=(0, 6 if compact else 14))
+        content = max(height, self.body.winfo_reqheight()) if self.page != 1 else height
+        if content > height:
+            if not self.scrollbar.winfo_manager():
+                self.scrollbar.pack(side="right", fill="y")
+        else:
+            self.scrollbar.pack_forget()
+        width = self.viewport.winfo_width()
+        self.viewport.itemconfigure(self.window, width=width, height=content)
+        self.viewport.configure(scrollregion=(0, 0, width, content))
 
     def show(self, page):
+        p = self.root.palette
         self.page = page
+        self.viewport.yview_moveto(0)
+        self.body.panels = []
         for area in (self.body, self.nav):
             for widget in area.winfo_children():
                 widget.destroy()
         for i, name in enumerate(self.pages):
-            button(self.nav, f"0{i+1}    {name}", lambda n=i: self.show(n), i == page, True).pack(
-                fill="x", pady=3)
+            Action(self.nav, name, lambda n=i: self.show(n), "nav",
+                   ("scan","report","tune","help")[i], selected=i == page).pack(fill="x", pady=4)
         top = frame(self.body)
-        top.pack(fill="x", pady=(2, 18))
-        label(top, self.pages[page], 26, bold=True).pack(side="left")
+        top.pack(fill="x", pady=(0, 14))
+        label(top, self.pages[page], 25, bold=True).pack(side="left")
         if page == 0:
-            hint = label(top, "", 13, TEAL, bold=True, padx=10, pady=5)
+            hint = label(top, "", 13, p.accent, True)
             hint.pack(side="right")
 
             def update_mode(*_):
                 local = self.mode.get() == "本地扫描"
-                hint.configure(text="●  仅在本地分析" if local else "确认后向 AI 发送代码",
-                               bg="#daf4eb" if local else "#fff1db", fg=TEAL if local else "#964718")
+                hint.configure(text="●  仅在本地分析" if local else "●  确认后向 AI 发送代码",
+                               fg=p.accent if local else ("#ffcb79" if p.dark else "#975217"))
 
             update_mode()
-            trace = self.mode.trace_add("write", update_mode)
-            hint.bind("<Destroy>", lambda e: self.mode.trace_remove("write", trace))
+            bind_variable(hint, self.mode, update_mode)
         (self.scan_page, self.reports, self.settings, self.help_page)[page]()
+        self.layout()
 
     def browse(self, directory):
         value = filedialog.askdirectory() if directory else filedialog.askopenfilename()
@@ -133,35 +196,83 @@ class Desktop:
             self.target.set(value)
 
     def scan_page(self):
-        box = panel(self.body)
-        label(box, "扫描目标", 16, bold=True).pack(anchor="w")
-        label(box, "选择一个文件或项目目录，自动识别 Python、JavaScript 和 TypeScript。", 13, DIM).pack(
-            anchor="w", pady=(3, 12))
+        p = self.root.palette
+        box = panel(self.body, "#122d42", pad=14)
+        self.radar = Radar(box)
+        self.radar.pack(side="right", padx=(12,0))
+        form = frame(box)
+        form.pack(side="left", fill="x", expand=True)
+        label(form, "扫描目标", 18, WHITE, True).pack(anchor="w")
+        label(form, "支持 Python、JavaScript 和 TypeScript", 13, "#b0cadb").pack(anchor="w", pady=(3,10))
+        field = frame(form, "#203f54", highlightbackground="#426478", highlightthickness=1)
+        field.pack(fill="x")
+        entry = tk.Entry(field, textvariable=self.target, font=(FONT,-14), fg=WHITE, bg=field["bg"],
+                         insertbackground=MINT, relief="flat", highlightthickness=0, width=12)
+        entry.pack(fill="x", padx=10, ipady=7)
+        entry.bind("<Return>", lambda _: self.scan())
+        entry.bind("<FocusIn>", lambda _: field.configure(highlightbackground=MINT))
+        entry.bind("<FocusOut>", lambda _: field.configure(highlightbackground="#426478"))
+        prompt = label(field, "输入或粘贴文件、目录路径", 13, "#b5cada")
+        prompt.bind("<Button-1>", lambda _: entry.focus_set())
+
+        def path_state(*_):
+            if self.target.get() or entry.tk.call("focus") == str(entry):
+                prompt.place_forget()
+                if entry.tk.call("focus") != str(entry):
+                    entry.xview_moveto(1)
+            else:
+                prompt.place(x=10, rely=.5, anchor="w")
+
+        entry.bind("<FocusIn>", path_state, add="+")
+        entry.bind("<FocusOut>", path_state, add="+")
+        bind_variable(entry, self.target, path_state)
+        path_state()
+        choices = frame(form)
+        choices.pack(fill="x", pady=(10,0))
+        Action(choices, "选择目录", lambda: self.browse(True), "mint", "folder").pack(side="left")
+        Action(choices, "选择文件", lambda: self.browse(False), "hero", "report").pack(side="left", padx=10)
+        box = panel(self.body, pad=14)
+        label(box, "分析模式", 16, bold=True).pack(anchor="w")
+        modes = frame(box)
+        modes.pack(fill="x", pady=(10,12))
+        self.choices = {}
+        for i, (mode, symbol, note) in enumerate(zip(MODES, ("local","ai","layers"),
+                ("离线运行，无需密钥", "使用已配置的 AI 服务", "本地规则与 AI 协同"))):
+            modes.columnconfigure(i, weight=1, uniform="mode")
+            item = Action(modes, mode, lambda m=mode: self.mode.set(m), "mode", symbol, note, self.mode.get() == mode)
+            item.grid(row=0, column=i, sticky="ew", padx=(0, 9 if i < 2 else 0))
+            self.choices[mode] = item
+
+        def highlight(*_):
+            for name, item in self.choices.items():
+                item.change("selected", name == self.mode.get())
+
+        bind_variable(modes, self.mode, highlight)
         row = frame(box)
         row.pack(fill="x")
-        button(row, "选目录", lambda: self.browse(True)).pack(side="right")
-        button(row, "选文件", lambda: self.browse(False)).pack(side="right", padx=6)
-        ttk.Entry(row, textvariable=self.target, font=(FONT, -14), width=18).pack(
-            fill="x", expand=True, ipady=5, side="left")
-        row = frame(box)
-        row.pack(fill="x", pady=(21, 0))
-        label(row, "分析模式", bold=True).pack(side="left")
-        combo(row, self.mode, MODES, 12).pack(side="left", padx=12)
-        button(row, "开始扫描   →", self.scan, True).pack(side="right")
-        label(box, f"{self.prefs.severity}   /   {self.prefs.workers} 并发   /   "
-              f"缓存{'开启' if self.prefs.cache else '关闭'}", 13, DIM).pack(anchor="w", pady=(12, 0))
-        box = panel(self.body)
+        label(row, f"{self.prefs.severity}    ·    {self.prefs.workers} 并发    ·    "
+              f"缓存{'开启' if self.prefs.cache else '关闭'}", 13, p.dim).pack(side="left")
+        self.run_button = Action(row, "开始扫描", self.scan, "primary", "play")
+        self.run_button.pack(side="right")
+        self.run_button.change("enabled", not self.job)
+        box = panel(self.body, pad=12)
         row = frame(box)
         row.pack(fill="x")
         label(row, "最近报告", 16, bold=True).pack(side="left")
-        button(row, "查看全部", lambda: self.show(1)).pack(side="right")
+        Action(row, "查看全部", lambda: self.show(1), "link", "arrow").pack(side="right")
         latest = next(history(self.home), None)
         if latest:
-            label(box, latest.title[:43], 15, bold=True).pack(anchor="w", pady=(8, 0))
-            button(box, "打开报告", lambda: self.open_report(latest)).pack(side="right")
-            label(box, "   ·   ".join(filter(None, [latest.date, latest.status, latest.summary])), 13, TEAL).pack(side="left")
+            Action(box, "打开报告", lambda: self.open_report(latest), symbol="report").pack(side="right")
+            label(box, latest.title[:30], 14, bold=True).pack(anchor="w")
+            label(box, "  ·  ".join(filter(None, [latest.date, latest.status, latest.summary])),
+                  12, p.dim).pack(anchor="w", pady=(3,0))
         else:
-            label(box, "首次扫描后，可在这里打开离线报告并对比快照。", 14, DIM).pack(anchor="w", pady=10)
+            label(box, "完成首次扫描后，可在这里查看报告和对比快照。", 13, p.dim).pack(anchor="w", pady=6)
+
+    def busy(self):
+        self.stop.pack(side="right")
+        self.progress.pack(side="right", padx=8)
+        self.progress.start(50)
 
     def scan(self):
         value = self.target.get().strip().strip('"')
@@ -185,15 +296,19 @@ class Desktop:
             return messagebox.showerror("启动失败", str(error))
         self.job = job
         self.notice.set(("正在对比" if job.compare else "正在扫描") + " · " + job.title[:36])
-        self.stop.pack(side="right")
-        self.progress.pack(side="right", padx=8)
-        self.progress.start(18)
+        self.busy()
+        if self.page == 0:
+            self.run_button.change("enabled", False)
         self.root.after(150, self.poll)
 
     def poll(self):
         if self.job.proc.poll() is None:
+            if self.page == 0:
+                self.radar.sweep(16)
             self.root.after(150, self.poll)
             return
+        if self.page == 0:
+            self.run_button.change("enabled", True)
         self.progress.stop()
         self.progress.pack_forget()
         self.stop.pack_forget()
@@ -202,6 +317,7 @@ class Desktop:
             record = job.finish()
             self.notice.set(record.status if record else "已取消")
             if record and not self.closing and self.page in (0, 1):
+                self.clear_filters()
                 self.show(1)
         except (OSError, ValueError) as error:
             self.notice.set("任务失败")
@@ -225,31 +341,76 @@ class Desktop:
             self.cancel()
 
     def reports(self):
-        box = panel(self.body)
-        button(box, "导入两份 JSON 对比", self.compare).pack(side="right")
-        label(box, "选择两条扫描记录，按时间先后对比。", 13, DIM).pack(side="left")
+        p = self.root.palette
+        box = panel(self.body, pad=12)
+        Action(box, "导入对比", self.compare, "normal", "layers").pack(side="right")
+        combo(box, self.state, ["全部状态", "扫描完成", "扫描不完整", "对比完成", "对比受限"], 10).pack(side="right", padx=10)
+        bar = frame(box, p.bg)
+        bar.pack(fill="x", expand=True)
+        lens = tk.Canvas(bar, width=32, height=36, highlightthickness=0, bg=p.bg)
+        lens.pack(side="left")
+        icon(lens, "search", 8, 8, p.dim)
+        Action(bar, "清空", self.clear_filters, "link").pack(side="right")
+        self.search = tk.Entry(bar, textvariable=self.query, width=8, font=(FONT,-14), bg=p.bg,
+                               fg=p.ink, insertbackground=p.ink, relief="flat", highlightthickness=0)
+        self.search.pack(side="left", expand=True, fill="x", ipady=6)
+        self.search.bind("<Escape>", lambda _: self.clear_filters())
         actions = frame(self.body)
-        actions.pack(side="bottom", fill="x", pady=14)
+        actions.pack(side="bottom", fill="x", pady=12)
         self.records = list(history(self.home))
-        tree = ttk.Treeview(self.body, columns=("name", "time", "status", "summary"), show="headings", height=8)
+        self.count = label(self.body, "", 13, p.dim)
+        self.count.pack(anchor="w", pady=(0,10))
+        tree = ttk.Treeview(self.body, columns=("name", "time", "status", "summary"), show="headings", height=6)
         self.tree = tree
-        for key, text, width in (("name", "目标", 154), ("time", "时间", 150), ("status", "结果", 92),
-                                 ("summary", "概览", 156)):
+        for key, text, width in (("name", "扫描目标", 154), ("time", "时间", 152), ("status", "结果", 100),
+                                 ("summary", "概览", 162)):
             tree.heading(key, text=text, anchor="w")
             tree.column(key, width=width, stretch=key == "name")
         scroll = ttk.Scrollbar(self.body, command=tree.yview)
         tree.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         tree.pack(fill="both", expand=True)
-        for i, record in enumerate(self.records):
-            tree.insert("", "end", iid=str(i), values=(record.title, record.date, record.status, record.summary))
-        if self.records:
-            tree.selection_set("0")
+        tree.tag_configure("partial", foreground="#ffc775" if p.dark else "#9e5112")
+        tree.bind("<Double-1>", lambda e: self.selected("打开") if tree.identify_row(e.y).isdigit() else None)
+        tree.bind("<Return>", lambda e: self.selected("打开"))
+        self.actions = {}
+        for name, kind in (("打开","primary"),("对比","normal"),("导出报告","normal"),
+                           ("导出快照","normal"),("删除","danger")):
+            item = Action(actions, name, lambda n=name: self.selected(n), kind)
+            item.pack(side="right" if name == "删除" else "left", padx=(0,6))
+            self.actions[name] = item
+        tree.bind("<<TreeviewSelect>>", self.selection_state)
+        bind_variable(tree, self.query, self.filter_reports)
+        bind_variable(tree, self.state, self.filter_reports)
+        self.filter_reports()
+
+    def clear_filters(self):
+        self.query.set("")
+        self.state.set("全部状态")
+
+    def filter_reports(self, *_):
+        term, state = self.query.get().strip().casefold(), self.state.get()
+        tree = self.tree
+        tree.delete(*tree.get_children())
+        for i, r in enumerate(self.records):
+            if term in (r.title + " " + r.date).casefold() and state in ("全部状态", r.status):
+                tree.insert("", "end", iid=str(i), values=(r.title, r.date, r.status, r.summary),
+                            tags=("partial",) if r.status in ("扫描不完整", "对比受限") else ())
+        visible = tree.get_children()
+        if visible:
+            tree.selection_set(visible[0])
         else:
-            tree.insert("", "end", iid="empty", values=("还没有扫描记录", "", ""))
-        tree.bind("<Double-1>", lambda e: self.selected("打开"))
-        for name in ("打开", "对比", "导出报告", "导出快照", "删除"):
-            button(actions, name, lambda n=name: self.selected(n), name == "打开").pack(side="left", padx=(0, 6))
+            tree.insert("", "end", iid="empty", values=("没有匹配的记录" if self.records else "暂无扫描记录",))
+        self.count.configure(text=f"{len(visible)} 条记录    ·    搜索目标或日期    ·    按住 Ctrl 或 ⌘ 选择两条扫描记录对比")
+        self.selection_state()
+
+    def selection_state(self, *_):
+        items = [self.records[int(i)] for i in self.tree.selection() if i.isdigit()]
+        for name, action in self.actions.items():
+            valid = len(items) == (2 if name == "对比" else 1)
+            if name in ("对比", "导出快照"):
+                valid = valid and all(r.snapshot.is_file() for r in items)
+            action.change("enabled", valid)
 
     def selected(self, action):
         items = [self.records[int(i)] for i in self.tree.selection() if i.isdigit()]
@@ -294,31 +455,53 @@ class Desktop:
             messagebox.showerror("报告无法打开", "请检查文件或导出报告后用浏览器打开。")
 
     def settings(self):
+        p = self.root.palette
         box = panel(self.body)
-        self.workers = tk.StringVar(self.root, str(self.prefs.workers))
-        self.cache = tk.BooleanVar(self.root, self.prefs.cache)
-        self.level = tk.StringVar(self.root, self.prefs.severity)
-        label(box, "桌面扫描偏好", 16, bold=True).pack(anchor="w")
-        for name, variable, values in (("并发任务", self.workers, range(1, 33)),
-                                       ("最低风险级别", self.level, LEVELS)):
+        label(box, "扫描偏好", 17, bold=True).pack(anchor="w")
+        for name, note, variable, values in (
+            ("并发任务", "低配置设备建议选择 1 或 2。", self.workers, range(1,33)),
+            ("最低风险级别", "报告只包含达到此级别的问题。", self.level, LEVELS)
+        ):
             row = frame(box)
-            row.pack(fill="x", pady=9)
-            label(row, name).pack(side="left")
+            row.pack(fill="x", pady=(14,0))
             combo(row, variable, values).pack(side="right")
+            label(row, name, bold=True).pack(anchor="w")
+            label(row, note, 12, p.dim).pack(anchor="w", pady=(3,0))
         row = frame(box)
-        row.pack(fill="x", pady=7)
-        ttk.Checkbutton(row, text="启用本地扫描缓存", variable=self.cache).pack(side="left")
-        button(row, "保存设置", self.save, True).pack(side="right")
-        box = panel(self.body)
+        row.pack(fill="x", pady=14)
+        cache = Action(row, "启用缓存", lambda: self.cache.set(not self.cache.get()), symbol="check")
+        cache.pack(side="right")
+
+        def toggle(*_):
+            cache.text = "已开启" if self.cache.get() else "已关闭"
+            cache.symbol = "check" if self.cache.get() else "close"
+            cache.change("selected", self.cache.get())
+
+        bind_variable(cache, self.cache, toggle)
+        toggle()
+        label(row, "本地缓存", bold=True).pack(anchor="w")
+        label(row, "重复扫描时复用未变更文件的分析结果。", 12, p.dim).pack(anchor="w", pady=(3,0))
+        row = frame(box)
+        row.pack(fill="x")
+        Action(row, "保存设置", self.save, "primary", "check").pack(side="right")
+        Action(row, "恢复默认值", self.defaults, "link").pack(side="right", padx=8)
+        box = panel(self.body, pad=14)
         label(box, "运行环境", 16, bold=True).pack(anchor="w")
         key = "已配置" if os.getenv("OPENAI_API_KEY") else "未配置"
-        label(box, f"{sys.platform}   ·   Python {sys.version.split()[0]}   ·   AI 密钥{key}", 14, DIM).pack(
+        platform = {"darwin":"macOS","win32":"Windows","linux":"Linux"}.get(sys.platform, sys.platform)
+        label(box, f"{platform}    ·    Python {sys.version.split()[0]}    ·    AI 密钥{key}", 14, p.dim).pack(
             anchor="w", pady=6)
-        label(box, f"本地数据  {self.home}", 13, DIM, wraplength=490).pack(anchor="w")
+        label(box, f"本地数据  {self.home}", 13, p.dim, wraplength=490).pack(anchor="w")
+
+    def defaults(self):
+        prefs = Preferences()
+        self.workers.set(str(prefs.workers))
+        self.level.set(prefs.severity)
+        self.cache.set(prefs.cache)
 
     def save(self):
         try:
-            prefs = Preferences(int(self.workers.get()), self.cache.get(), self.level.get())
+            prefs = Preferences(int(self.workers.get()), self.cache.get(), self.level.get(), self.prefs.dark)
             prefs.save(self.home)
             self.prefs = prefs
             if not self.job:
@@ -328,13 +511,13 @@ class Desktop:
 
     def help_page(self):
         for heading, text in (
-            ("01   本地扫描", "选择文件或文件夹即可开始。仅在明确确认后使用 AI。桌面偏好独立保存，不改变命令行设置。"),
+            ("01   本地扫描", "选择文件或文件夹即可开始。用 Alt + 1 至 4 切换页面。仅在明确确认后使用 AI。桌面偏好独立保存，不改变命令行设置。"),
             ("02   报告与隐私", "报告可能含代码片段。快照保存相对路径、规则和摘要。请妥善保管，报告中心可删除记录。"),
-            ("03   对比变化", "按住 Ctrl 或 ⌘ 选择两次扫描进行对比，也可导入两个 JSON。范围不完整时请先检查缺失文件。"),
+            ("03   对比变化", "Ctrl 或 ⌘ + F 搜索记录。按住 Ctrl 或 ⌘ 选择两次扫描进行对比，也可导入两个 JSON。范围不完整时请先检查缺失文件。"),
         ):
             box = panel(self.body)
             label(box, heading, 16, bold=True).pack(anchor="w")
-            label(box, text, 14, DIM, wraplength=485).pack(anchor="w", pady=(7, 0))
+            label(box, text, 14, self.root.palette.dim, wraplength=485).pack(anchor="w", pady=(7, 0))
 
 
 def launch():

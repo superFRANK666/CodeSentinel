@@ -26,11 +26,12 @@ class Preferences:
     workers: int = 2
     cache: bool = True
     severity: str = "全部级别"
+    dark: bool = False
 
     def __post_init__(self):
         if type(self.workers) is not int or not 1 <= self.workers <= 32:
             raise ValueError("并发数应为 1 至 32")
-        if type(self.cache) is not bool or self.severity not in LEVELS:
+        if type(self.dark) is not bool or type(self.cache) is not bool or self.severity not in LEVELS:
             raise ValueError("无效的扫描设置")
 
     @classmethod

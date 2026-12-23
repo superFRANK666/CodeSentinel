@@ -66,6 +66,10 @@ def test_desktop_flow(tmp_path, monkeypatch):
             root.update()
         app.workers.set("1")
         app.cache.set(False)
+        app.toggle_theme()
+        root.update()
+        assert app.root.palette.dark and Preferences.load(app.home).dark
+        assert app.workers.get() == "1" and not app.cache.get()
         app.save()
         assert app.prefs.workers == 1
         app.show(0)
@@ -73,6 +77,7 @@ def test_desktop_flow(tmp_path, monkeypatch):
         assert errors.pop()[0] == "无法扫描"
         app.browse(False)
         app.mode.set("AI 分析")
+        assert app.choices["AI 分析"].selected and not app.choices["本地扫描"].selected
         app.scan()
         assert errors.pop()[0] == "AI 未配置"
         app.mode.set("本地扫描")
@@ -80,6 +85,9 @@ def test_desktop_flow(tmp_path, monkeypatch):
         wait()
         assert app.records[0].status == "扫描完成"
         app.show(0)
+        root.update()
+        assert app.body.winfo_height() >= app.body.winfo_reqheight()
+        assert app.target.get() == str(source)
         source.write_text("x = 2")
         app.scan()
         wait()
@@ -88,6 +96,17 @@ def test_desktop_flow(tmp_path, monkeypatch):
         app.selected("导出快照")
         assert json.loads(dest.read_text(encoding="utf8"))["total_files"] == 1
         app.tree.selection_set("0", "1")
+        root.update()
+        assert app.actions["对比"].enabled and not app.actions["打开"].enabled
+        app.query.set("missing")
+        assert app.tree.get_children() == ("empty",)
+        app.query.set("目标")
+        app.state.set("扫描不完整")
+        assert app.tree.get_children() == ("empty",)
+        app.clear_filters()
+        app.tree.selection_set("0", "1")
+        app.toggle_theme()
+        assert app.tree.selection() == ("0", "1")
         app.selected("对比")
         wait()
         assert app.records[0].status == "对比完成"

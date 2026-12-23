@@ -129,11 +129,18 @@ footer span:last-child{white-space:nowrap}
   .head{margin-top:10px}.card{box-shadow:none}tr,header,.overview,.metrics{break-inside:avoid}
   .metric{padding:6px}
 }
+header{background:var(--nav);color:white}
+.actions{color:#b4d9de}
+.count{background:var(--muted)}
+th, tr:hover td{background:var(--soft)}
+button,select,.search,td,th{border-color:var(--line)}
+#gate-filter[aria-pressed=true]{background:var(--accent)}
+@media print{header{background:white;color:black}}
 </style>
 </head>
 <body>
 <header><div class="wrap">
-  <div class="brand"><svg viewBox="0 0 32 36" aria-hidden="true"><path fill="#2554ca" stroke="none" d="M16 1 30 6v10c0 9-7 15-14 19C9 31 2 25 2 16V6z"/><path d="m12 12-5 5 5 5m8-10 5 5-5 5m-2-13-4 16" stroke="white"/></svg>CodeSentinel</div>
+  <div class="brand"><svg viewBox="0 0 32 36" aria-hidden="true"><path fill="#64e6ca" stroke="none" d="M16 1 30 6v10c0 9-7 15-14 19C9 31 2 25 2 16V6z"/><path d="m9 17 5 5 9-10" stroke="#122d42"/></svg>CodeSentinel</div>
   <div class="actions"><span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>离线报告</span>
   <button type="button" id="print" class="enhance"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6m0 9h3V9H3v9h3m0-4h12v7H6z"/></svg>打印报告</button></div>
 </div></header>
